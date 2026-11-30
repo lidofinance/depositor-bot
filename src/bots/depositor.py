@@ -46,6 +46,7 @@ from metrics.metrics import (
     DEPOSITS_PAUSED,
     GUARDIAN_BALANCE,
     GUARDIAN_DELEGATE,
+    LIDO_CAN_DEPOSIT,
     MODULE_ALLOCATION,
     MODULE_CONTRACT_MISSING,
     MODULE_QUORUM_LAST_SEEN_TIMESTAMP,
@@ -57,6 +58,7 @@ from metrics.metrics import (
     POSSIBLE_DEPOSITS_AMOUNT,
     QUORUM,
     QUORUM_STATE,
+    STATE_REFRESH_TIMESTAMP,
     TOPUP_EXECUTION_PATH,
     TOPUP_GAS_OK,
     TOPUP_GAS_OK_LAST_RUN_TIMESTAMP,
@@ -193,6 +195,7 @@ class DepositorBot:
         # Resolved once here so it is never unset, then re-resolved every iteration.
         self._topup_path = TopUpPath.DIRECT
         self._validate_topup_delegation()
+        self._last_refresh_block: int | None = None
         now = datetime.now()
         self._module_last_heart_beat: dict[int, datetime] = {module_id: now for module_id in variables.DEPOSIT_MODULES_WHITELIST}
         for module_id in variables.DEPOSIT_MODULES_WHITELIST:
@@ -217,10 +220,7 @@ class DepositorBot:
 
     def execute(self, block: BlockData) -> bool:
         logger.info({'msg': 'Depositor iteration start.', 'block_number': block.get('number')})
-        self._check_balance()
-        self._check_guardian_delegates()
-
-        result = self._execute_actual()
+        result = self._execute_actual(block['number'])
         BOT_LAST_CYCLE_TIMESTAMP.set(time.time())
         logger.info({'msg': 'Depositor iteration finished.', 'value': result})
         # Ready once a cycle has run on current guardian messages: the Data Bus backfill reached the chain head.
@@ -236,15 +236,14 @@ class DepositorBot:
         re-checks on the very next block (+1), not the BBE backoff: we want to resume the moment the
         state recovers. Logs the failed condition.
         """
-        if not self.w3.lido.lido.can_deposit():
+        can_deposit = self.w3.lido.lido.can_deposit()
+        LIDO_CAN_DEPOSIT.set(int(can_deposit))
+        if not can_deposit:
             logger.info({'msg': 'Lido.canDeposit() is false.'})
             return False
         return True
 
-    def _execute_actual(self) -> bool:
-        # Step 0: refresh quorum + gas metrics for all whitelisted modules.
-        self._refresh_modules_state()
-
+    def _execute_actual(self, block_number: int) -> bool:
         # isDepositsPaused is read before the depositable-ether guard so DEPOSITS_PAUSED is always
         # current — the pause state is important to monitor even when the buffer is empty.
         deposits_paused = self.w3.lido.deposit_security_module.is_deposits_paused()
@@ -256,8 +255,7 @@ class DepositorBot:
         # buffer is the common idle state, and it would pin them indefinitely. A delegate can be
         # rotated or revoked, and the delegation contract terminated, under a running bot; each turns
         # every top-up into a revert, and this metric is how that gets noticed. Costs at most four
-        # `eth_call`s per iteration, on top of the per-module reads `_refresh_modules_state()` already
-        # does before the same early returns.
+        # `eth_call`s per iteration.
         # Not a gate — an unusable path still lets the tx be built and fail loudly on the dry-run,
         # which says more than skipping early.
         top_up_enabled = False
@@ -274,6 +272,9 @@ class DepositorBot:
         depositable_ether = self.w3.lido.lido.get_depositable_ether()
         DEPOSITABLE_ETHER.set(depositable_ether)
         logger.info({'msg': 'Depositable ether.', 'value': depositable_ether})
+        if self._needs_refresh(block_number):
+            self._refresh_state(block_number)
+
         if depositable_ether == 0:
             logger.info({'msg': 'No depositable ether — skip iteration.'})
             return False
@@ -327,9 +328,24 @@ class DepositorBot:
         logger.info({'msg': 'Phase B finished.', 'outcome': outcome.value})
         return outcome.is_backoff
 
+    def _needs_refresh(self, block_number: int) -> bool:
+        """Once per BLOCKS_BETWEEN_EXECUTION: a cycle returning False retries every block, which must not refresh each time."""
+        return (
+            self._last_refresh_block is None
+            or not self._transport.synced
+            or block_number - self._last_refresh_block >= variables.BLOCKS_BETWEEN_EXECUTION
+        )
+
+    def _refresh_state(self, block_number: int) -> None:
+        """Balances, guardian delegates and per-module gas/quorum state."""
+        self._check_balance()
+        self._check_guardian_delegates()
+        self._refresh_modules_state()
+        self._last_refresh_block = block_number
+        STATE_REFRESH_TIMESTAMP.set(time.time())
+
     def _refresh_modules_state(self) -> None:
         """Update last-quorum heart_beat (cooldown source) and run gas-price probe for metrics, for all whitelisted modules."""
-        now = datetime.now()
         logger.info(
             {
                 'msg': 'Refresh modules state (quorum heartbeats + gas metrics).',
@@ -342,20 +358,21 @@ class DepositorBot:
             # Probe gas-price strategy purely for metrics — gas is re-checked right before the tx is sent.
             self._select_strategy(module_id).is_gas_price_ok(module_id)
             # Route through _resolve_quorum (not a bare _get_quorum call) so QUORUM_STATE is refreshed
-            # for every whitelisted module every cycle — otherwise a module that's never actually
+            # for every whitelisted module on every refresh (see _needs_refresh) — otherwise a module that's never actually
             # attempted this cycle (top-up-only cycle, lost the priority race, zero allocation) leaves
             # QUORUM_STATE stale at whatever it last was.
             state = self._resolve_quorum(module_id)
             if state is QuorumState.READY:
-                self._module_last_heart_beat[module_id] = now
-                MODULE_QUORUM_LAST_SEEN_TIMESTAMP.labels(module_id).set(now.timestamp())
                 logger.info({'msg': 'Module has quorum — heartbeat refreshed.', 'module_id': module_id})
             else:
                 logger.info({'msg': 'Module has no quorum right now.', 'module_id': module_id})
 
     def _resolve_quorum(self, module_id: int) -> QuorumState:
-        """Read the guardian quorum and apply the retention window (replaces _is_in_cooldown)."""
+        """Read the guardian quorum and apply the retention window (replaces _is_in_cooldown). A quorum refreshes the heartbeat."""
         if self._get_quorum(module_id):
+            now = datetime.now()
+            self._module_last_heart_beat[module_id] = now
+            MODULE_QUORUM_LAST_SEEN_TIMESTAMP.labels(module_id).set(now.timestamp())
             QUORUM_STATE.labels(module_id).state(QuorumState.READY)
             return QuorumState.READY
         last = self._module_last_heart_beat[module_id]

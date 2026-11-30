@@ -81,7 +81,7 @@ Next cases requires bot restart:
 
 | Variable                          | Default       | Description                                                                                                              |
 |-----------------------------------|---------------|--------------------------------------------------------------------------------------------------------------------------|
-| BLOCKS_BETWEEN_EXECUTION          | 1             | Number of blocks in the interval of bot execution                                                                        |
+| BLOCKS_BETWEEN_EXECUTION          | 25            | Number of blocks in the interval of bot execution (also the depositor metrics refresh interval)                          |
 | MIN_PRIORITY_FEE                  | 50 mwei       | Min priority fee that will be used in tx                                                                                 |
 | MAX_PRIORITY_FEE                  | 10 gwei       | Max priority fee that will be used in tx                                                                                 |
 | MAX_GAS_FEE                       | 100 gwei      | Bot will wait for a lower price. Treshold for gas_fee                                                                    |
@@ -99,7 +99,7 @@ Next cases requires bot restart:
 | HEALTHCHECK_SERVER_PORT           | 9010          | Port with bot`s status server                                                                                            |
 | LOG_LEVEL                         | INFO          | Log level: `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL` (any case)                                                  |
 | MAX_CYCLE_LIFETIME_IN_SECONDS     | 1200          | Max lifetime of usual cycle. If cycle will not end in this time, bot will crush                                          |
-| QUORUM_RETENTION_MINUTES          | 5             | TTL of quorum collection for marking module as healthy                                                                   |
+| QUORUM_RETENTION_MINUTES          | 30            | TTL of quorum collection for marking module as healthy                                                                   |
 | MAX_VALIDATORS_PER_TOP_UP         | 32            | Maximum number of validators per top-up transaction                                                                      |
 | DELEGATION_CONTRACT_ADDRESS        | -             | EDF delegation contract (LIP-37) holding TOP_UP_ROLE, with this bot's account as its delegate. Used for top-ups when it holds the role; the bot falls back to a direct call when its own account holds it |
 | CONSOLIDATION_BUS_ADDRESS         | -             | ConsolidationBus address override. Defaults to the hardcoded per-chain value; top-up is skipped if the chain is unknown  |

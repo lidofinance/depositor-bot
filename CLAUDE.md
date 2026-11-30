@@ -95,6 +95,8 @@ This means all contract access throughout the codebase goes through `w3.lido.<co
 
 Each bot is driven by `Executor` (`src/blockchain/executor.py`), which polls for new blocks and calls `bot.execute(block)` on each cycle. The return value matters: `True` advances by `BLOCKS_BETWEEN_EXECUTION` blocks (normal operation), `False` retries on the very next block.
 
+A depositor cycle that cannot act (empty buffer, failed preconditions, no quorum, every module skipped) returns `False`, so the bot cycles every block. Every cycle reads the pause flags, top-up gates and `getDepositableEther`; the full refresh (`_refresh_state`: balances, guardian delegates, per-module gas and quorum heartbeat, Data Bus fetch) runs once per `BLOCKS_BETWEEN_EXECUTION` blocks, and every cycle until the Data Bus is synced. Deposit decisions read the quorum themselves (`_resolve_quorum`), and every quorum it sees refreshes the heartbeat (used when there is no quorum, to choose between waiting and skipping a module). Only modules a cycle did not reach keep metrics up to one `BLOCKS_BETWEEN_EXECUTION` period old. `state_refresh_timestamp_seconds` says how old the refreshed metrics (`quorum_state`, `gas_ok`, balances) are.
+
 Health (`src/metrics/healthcheck_pulse.py`): the executor calls `healthcheck_pulse.pulse()` every cycle, in-process — `/healthcheck` (liveness) fails after 10 minutes without one. There is deliberately no HTTP route that refreshes the pulse: the server listens on `0.0.0.0`, so such a route would let any client keep a stuck bot alive. `/ready` (readiness) flips to 200 once on `mark_ready()` and never back: each bot calls it after a cycle on a synced Data Bus (`OnchainTransportProvider.synced`), so a rollout keeps the old pod until the new one sees current guardian messages.
 
 ### Message transport and quorum logic (Depositor)
@@ -246,9 +248,10 @@ module's registry contract (NodeOperatorsRegistry / CSM), based on operator stak
 submission order. That logic lives outside this repo and this repo has no metric for it — don't go
 looking for one.
 
-Check, in order: `deposits_paused`, `depositable_ether`, `module_contract_missing{module_id}`,
+Check, in order: `deposits_paused`, `depositable_ether`, `lido_can_deposit`, `module_contract_missing{module_id}`,
 `module_status{module_id}` + `module_allocation_wei{module_id, kind="seed"}`, `quorum_state{module_id}` (deposits require a
-signed guardian quorum; top-ups don't — this gate has no equivalent on the top-up path),
+signed guardian quorum; top-ups don't — this gate has no equivalent on the top-up path; it can be up to one
+`BLOCKS_BETWEEN_EXECUTION` period old, check `state_refresh_timestamp_seconds`),
 `phase_outcome{phase, module_id}`.
 
 If all of those pass and a deposit was sent, the module is healthy and the bot did its job — whether

@@ -138,6 +138,12 @@ DEPOSITS_PAUSED = Gauge(
     namespace=PROMETHEUS_PREFIX,
 )
 
+LIDO_CAN_DEPOSIT = Gauge(
+    'lido_can_deposit',
+    'Lido.canDeposit(), read on every iteration with a non-empty buffer.',
+    namespace=PROMETHEUS_PREFIX,
+)
+
 TOPUP_GATEWAY_PAUSED = Gauge(
     'topup_gateway_paused',
     '1 when TopUpGateway.isPaused() is true. 0 when ENABLE_TOP_UP=false.',
@@ -281,6 +287,12 @@ CONSOLIDATION_CURSOR_LAG = Gauge(
 BOT_LAST_CYCLE_TIMESTAMP = Gauge(
     'bot_last_cycle_timestamp_seconds',
     'Unix timestamp of the last time the depositor bot completed a full iteration.',
+    namespace=PROMETHEUS_PREFIX,
+)
+
+STATE_REFRESH_TIMESTAMP = Gauge(
+    'state_refresh_timestamp_seconds',
+    'Unix timestamp of the last refresh of balances, guardian delegates and per-module gas/quorum metrics.',
     namespace=PROMETHEUS_PREFIX,
 )
 
