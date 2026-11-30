@@ -8,7 +8,6 @@ logger = logging.getLogger(__name__)
 class StakingModuleContract(ContractInterface):
     abi_path = './interfaces/IStakingModule.json'
 
-    # Per instance: there is one contract per module, so a shared lru_cache(maxsize=1) would evict on every call.
     _module_type: bytes | None = None
 
     def get_type(self) -> bytes:
