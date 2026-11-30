@@ -81,7 +81,7 @@ Next cases requires bot restart:
 
 | Variable                          | Default       | Description                                                                                                              |
 |-----------------------------------|---------------|--------------------------------------------------------------------------------------------------------------------------|
-| BLOCKS_BETWEEN_EXECUTION          | 25            | Number of blocks in the interval of bot execution; also how often the depositor refreshes metrics while the buffer is empty |
+| BLOCKS_BETWEEN_EXECUTION          | 25            | Number of blocks in the interval of bot execution (also the idle depositor metrics refresh interval)                     |
 | MIN_PRIORITY_FEE                  | 50 mwei       | Min priority fee that will be used in tx                                                                                 |
 | MAX_PRIORITY_FEE                  | 10 gwei       | Max priority fee that will be used in tx                                                                                 |
 | MAX_GAS_FEE                       | 100 gwei      | Bot will wait for a lower price. Treshold for gas_fee                                                                    |

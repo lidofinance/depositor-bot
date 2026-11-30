@@ -1955,6 +1955,7 @@ def test_depositor_is_ready_only_after_a_cycle_on_a_synced_data_bus(depositor_bo
     depositor_bot._transport.synced = True
     depositor_bot.execute(block_data)
     assert healthcheck_pulse.is_ready()
+    depositor_bot._execute_actual.assert_called_with(block_data['number'])
 
     # Never flips back.
     depositor_bot._transport.synced = False
@@ -2033,3 +2034,34 @@ def test_failed_refresh_is_retried_on_next_block(depositor_bot):
     bot._execute_actual(BLOCK_NUMBER + 1)
 
     assert bot._last_refresh_block == BLOCK_NUMBER + 1
+
+
+@pytest.mark.unit
+def test_refilled_buffer_refreshes_before_deciding(depositor_bot):
+    """The heartbeat read by the deposit decision must come from this cycle, not from the last idle refresh."""
+    bot = _idle_bot(depositor_bot)
+    bot._execute_actual(BLOCK_NUMBER)
+
+    order = Mock()
+    bot._refresh_modules_state = order.refresh
+    bot._phase_seed = order.phase_seed
+    bot._phase_seed.return_value = PhaseOutcome.SENT
+    bot._common_preconditions = Mock(return_value=True)
+    bot.w3.lido.lido.get_depositable_ether = Mock(return_value=100)
+    bot.w3.lido.staking_router.get_deposit_allocations = Mock(return_value=(0, [], []))
+    bot.w3.lido.staking_router.get_all_staking_module_digests = Mock(return_value=[])
+
+    bot._execute_actual(BLOCK_NUMBER + 1)
+
+    assert [c[0] for c in order.mock_calls[:2]] == ['refresh', 'phase_seed']
+
+
+@pytest.mark.unit
+def test_refresh_publishes_its_timestamp(depositor_bot):
+    bot = _idle_bot(depositor_bot)
+
+    with mock.patch('bots.depositor.STATE_REFRESH_TIMESTAMP') as gauge:
+        bot._execute_actual(BLOCK_NUMBER)
+        bot._execute_actual(BLOCK_NUMBER + 1)
+
+    gauge.set.assert_called_once()

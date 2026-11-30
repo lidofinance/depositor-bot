@@ -57,6 +57,7 @@ from metrics.metrics import (
     POSSIBLE_DEPOSITS_AMOUNT,
     QUORUM,
     QUORUM_STATE,
+    STATE_REFRESH_TIMESTAMP,
     TOPUP_EXECUTION_PATH,
     TOPUP_GAS_OK,
     TOPUP_GAS_OK_LAST_RUN_TIMESTAMP,
@@ -325,7 +326,7 @@ class DepositorBot:
         return outcome.is_backoff
 
     def _needs_refresh(self, block_number: int, depositable_ether: int) -> bool:
-        """Every cycle that can act. With an empty buffer the bot cycles every block, so once per BLOCKS_BETWEEN_EXECUTION."""
+        """Every cycle with a non-empty buffer. With an empty buffer the bot cycles every block, so once per BLOCKS_BETWEEN_EXECUTION."""
         if depositable_ether > 0 or self._last_refresh_block is None or not self._transport.synced:
             return True
         return block_number - self._last_refresh_block >= variables.BLOCKS_BETWEEN_EXECUTION
@@ -336,6 +337,7 @@ class DepositorBot:
         self._check_guardian_delegates()
         self._refresh_modules_state()
         self._last_refresh_block = block_number
+        STATE_REFRESH_TIMESTAMP.set(time.time())
 
     def _refresh_modules_state(self) -> None:
         """Update last-quorum heart_beat (cooldown source) and run gas-price probe for metrics, for all whitelisted modules."""

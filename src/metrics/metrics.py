@@ -284,6 +284,12 @@ BOT_LAST_CYCLE_TIMESTAMP = Gauge(
     namespace=PROMETHEUS_PREFIX,
 )
 
+STATE_REFRESH_TIMESTAMP = Gauge(
+    'state_refresh_timestamp_seconds',
+    'Unix timestamp of the last refresh of balances, guardian delegates and per-module gas/quorum metrics.',
+    namespace=PROMETHEUS_PREFIX,
+)
+
 # --- Depositable ether ---
 
 DEPOSITABLE_ETHER = Gauge(
