@@ -13,6 +13,8 @@ from metrics import healthcheck_pulse
 from tests.conftest import COUNCIL_ADDRESS_1, COUNCIL_ADDRESS_2, COUNCIL_PK_1, COUNCIL_PK_2
 from tests.utils.protocol_utils import get_deposit_message
 
+BLOCK_NUMBER = 1_000_000
+
 # ─── Shared helpers ────────────────────────────────────────────────
 
 
@@ -889,14 +891,14 @@ def depositor_bot(
 @pytest.mark.unit
 def test_execute_actual_zero_depositable_ether_short_circuits(depositor_bot):
     """If buffer is empty, skip iteration without computing allocations."""
-    depositor_bot._refresh_modules_state = Mock()
+    depositor_bot._refresh_state = Mock()
     depositor_bot.w3.lido.staking_router.get_all_staking_module_digests = Mock(return_value=[])
     depositor_bot.w3.lido.lido.get_depositable_ether = Mock(return_value=0)
     depositor_bot.w3.lido.staking_router.get_deposit_allocations = Mock()
     depositor_bot._phase_seed = Mock()
     depositor_bot._phase_full_and_topup = Mock()
 
-    assert depositor_bot._execute_actual() is False
+    assert depositor_bot._execute_actual(BLOCK_NUMBER) is False
     depositor_bot.w3.lido.staking_router.get_deposit_allocations.assert_not_called()
     depositor_bot._phase_seed.assert_not_called()
     depositor_bot._phase_full_and_topup.assert_not_called()
@@ -906,12 +908,12 @@ def test_execute_actual_zero_depositable_ether_short_circuits(depositor_bot):
 def test_execute_actual_reports_depositable_ether_even_when_zero(depositor_bot):
     """DEPOSITABLE_ETHER must stay current even on the empty-buffer short-circuit — it's the
     first thing worth checking when asking why nothing is being deposited."""
-    depositor_bot._refresh_modules_state = Mock()
+    depositor_bot._refresh_state = Mock()
     depositor_bot.w3.lido.staking_router.get_all_staking_module_digests = Mock(return_value=[])
     depositor_bot.w3.lido.lido.get_depositable_ether = Mock(return_value=0)
 
     with mock.patch('bots.depositor.DEPOSITABLE_ETHER') as gauge:
-        depositor_bot._execute_actual()
+        depositor_bot._execute_actual(BLOCK_NUMBER)
 
     gauge.set.assert_called_once_with(0)
 
@@ -922,13 +924,13 @@ def test_execute_actual_refreshes_topup_path_on_empty_buffer(depositor_bot):
     would pin `topup_execution_path` at its last value while a delegate rotation, revocation or
     termination goes unnoticed — the exact failure the metric exists to surface."""
     variables.ENABLE_TOP_UP = True
-    depositor_bot._refresh_modules_state = Mock()
+    depositor_bot._refresh_state = Mock()
     depositor_bot.w3.lido.staking_router.get_all_staking_module_digests = Mock(return_value=[])
     depositor_bot.w3.lido.lido.get_depositable_ether = Mock(return_value=0)
     depositor_bot._resolve_topup_path = Mock(return_value=TopUpPath.NOT_DELEGATE)
 
     with mock.patch('bots.depositor.TOPUP_EXECUTION_PATH') as metric:
-        assert depositor_bot._execute_actual() is False
+        assert depositor_bot._execute_actual(BLOCK_NUMBER) is False
 
     depositor_bot._resolve_topup_path.assert_called_once()
     metric.state.assert_called_once_with(TopUpPath.NOT_DELEGATE)
@@ -939,7 +941,7 @@ def test_execute_actual_refreshes_topup_path_on_empty_buffer(depositor_bot):
 def test_execute_actual_refreshes_topup_path_when_phase_a_short_circuits(depositor_bot):
     """Same reason, for the other early return: a Phase A deposit ends the iteration before Phase B."""
     variables.ENABLE_TOP_UP = True
-    depositor_bot._refresh_modules_state = Mock()
+    depositor_bot._refresh_state = Mock()
     depositor_bot.w3.lido.lido.get_depositable_ether = Mock(return_value=100)
     depositor_bot.w3.lido.staking_router.get_deposit_allocations = Mock(return_value=(0, [], []))
     depositor_bot.w3.lido.staking_router.get_all_staking_module_digests = Mock(return_value=[])
@@ -947,7 +949,7 @@ def test_execute_actual_refreshes_topup_path_when_phase_a_short_circuits(deposit
     depositor_bot._phase_full_and_topup = Mock()
     depositor_bot._resolve_topup_path = Mock(return_value=TopUpPath.TERMINATED)
 
-    assert depositor_bot._execute_actual() is True
+    assert depositor_bot._execute_actual(BLOCK_NUMBER) is True
     depositor_bot._phase_full_and_topup.assert_not_called()
     depositor_bot._resolve_topup_path.assert_called_once()
     assert depositor_bot._topup_path is TopUpPath.TERMINATED
@@ -956,42 +958,42 @@ def test_execute_actual_refreshes_topup_path_when_phase_a_short_circuits(deposit
 @pytest.mark.unit
 def test_execute_actual_phase_a_deposit_short_circuits(depositor_bot):
     """Phase A SENT → _execute_actual returns backoff=True, phase B not called."""
-    depositor_bot._refresh_modules_state = Mock()
+    depositor_bot._refresh_state = Mock()
     depositor_bot.w3.lido.lido.get_depositable_ether = Mock(return_value=100)
     depositor_bot.w3.lido.staking_router.get_deposit_allocations = Mock(return_value=(0, [], []))
     depositor_bot.w3.lido.staking_router.get_all_staking_module_digests = Mock(return_value=[])
     depositor_bot._phase_seed = Mock(return_value=PhaseOutcome.SENT)
     depositor_bot._phase_full_and_topup = Mock()
 
-    assert depositor_bot._execute_actual() is True
+    assert depositor_bot._execute_actual(BLOCK_NUMBER) is True
     depositor_bot._phase_full_and_topup.assert_not_called()
 
 
 @pytest.mark.unit
 def test_execute_actual_phase_a_failure_does_not_call_phase_b(depositor_bot):
     """Phase A returns TX_FAILED → no backoff (False), phase B not called."""
-    depositor_bot._refresh_modules_state = Mock()
+    depositor_bot._refresh_state = Mock()
     depositor_bot.w3.lido.lido.get_depositable_ether = Mock(return_value=100)
     depositor_bot.w3.lido.staking_router.get_deposit_allocations = Mock(return_value=(0, [], []))
     depositor_bot.w3.lido.staking_router.get_all_staking_module_digests = Mock(return_value=[])
     depositor_bot._phase_seed = Mock(return_value=PhaseOutcome.TX_FAILED)
     depositor_bot._phase_full_and_topup = Mock()
 
-    assert depositor_bot._execute_actual() is False
+    assert depositor_bot._execute_actual(BLOCK_NUMBER) is False
     depositor_bot._phase_full_and_topup.assert_not_called()
 
 
 @pytest.mark.unit
 def test_execute_actual_phase_a_cooldown_does_not_call_phase_b(depositor_bot):
     """Quorum-retention wait (WAIT_QUORUM) is non-SKIPPED → phase B still not called."""
-    depositor_bot._refresh_modules_state = Mock()
+    depositor_bot._refresh_state = Mock()
     depositor_bot.w3.lido.lido.get_depositable_ether = Mock(return_value=100)
     depositor_bot.w3.lido.staking_router.get_deposit_allocations = Mock(return_value=(0, [], []))
     depositor_bot.w3.lido.staking_router.get_all_staking_module_digests = Mock(return_value=[])
     depositor_bot._phase_seed = Mock(return_value=PhaseOutcome.WAIT_QUORUM)
     depositor_bot._phase_full_and_topup = Mock()
 
-    depositor_bot._execute_actual()
+    depositor_bot._execute_actual(BLOCK_NUMBER)
     depositor_bot._phase_full_and_topup.assert_not_called()
 
 
@@ -999,14 +1001,14 @@ def test_execute_actual_phase_a_cooldown_does_not_call_phase_b(depositor_bot):
 def test_execute_actual_phase_a_empty_falls_through_to_phase_b(depositor_bot):
     """Phase A SKIPPED → continue to phase B."""
     variables.ENABLE_TOP_UP = False
-    depositor_bot._refresh_modules_state = Mock()
+    depositor_bot._refresh_state = Mock()
     depositor_bot.w3.lido.lido.get_depositable_ether = Mock(return_value=100)
     depositor_bot.w3.lido.staking_router.get_deposit_allocations = Mock(return_value=(0, [10, 20], [50, 50]))
     depositor_bot.w3.lido.staking_router.get_all_staking_module_digests = Mock(return_value=[])
     depositor_bot._phase_seed = Mock(return_value=PhaseOutcome.SKIPPED)
     depositor_bot._phase_full_and_topup = Mock(return_value=PhaseOutcome.SENT)
 
-    assert depositor_bot._execute_actual() is True
+    assert depositor_bot._execute_actual(BLOCK_NUMBER) is True
     # phase B receives depositable ether, seed allocations, parsed (empty) digests, and the gate flags
     depositor_bot._phase_full_and_topup.assert_called_once_with(100, [10, 20], [50, 50], [], False, False)
 
@@ -1014,14 +1016,14 @@ def test_execute_actual_phase_a_empty_falls_through_to_phase_b(depositor_bot):
 @pytest.mark.unit
 def test_execute_actual_top_up_disabled_gates_topup_off(depositor_bot):
     variables.ENABLE_TOP_UP = False
-    depositor_bot._refresh_modules_state = Mock()
+    depositor_bot._refresh_state = Mock()
     depositor_bot.w3.lido.lido.get_depositable_ether = Mock(return_value=100)
     depositor_bot.w3.lido.staking_router.get_deposit_allocations = Mock(return_value=(0, [], []))
     depositor_bot.w3.lido.staking_router.get_all_staking_module_digests = Mock(return_value=[])
     depositor_bot._phase_seed = Mock(return_value=PhaseOutcome.SKIPPED)
     depositor_bot._phase_full_and_topup = Mock(return_value=PhaseOutcome.SKIPPED)
 
-    depositor_bot._execute_actual()
+    depositor_bot._execute_actual(BLOCK_NUMBER)
     depositor_bot._phase_full_and_topup.assert_called_once()
     assert depositor_bot._phase_full_and_topup.call_args.args[-1] is False  # top_up_enabled
 
@@ -1029,14 +1031,14 @@ def test_execute_actual_top_up_disabled_gates_topup_off(depositor_bot):
 @pytest.mark.unit
 def test_execute_actual_routes_to_phase_full_and_topup_when_top_up_enabled(depositor_bot):
     variables.ENABLE_TOP_UP = True
-    depositor_bot._refresh_modules_state = Mock()
+    depositor_bot._refresh_state = Mock()
     depositor_bot.w3.lido.lido.get_depositable_ether = Mock(return_value=100)
     depositor_bot.w3.lido.staking_router.get_deposit_allocations = Mock(return_value=(0, [], []))
     depositor_bot.w3.lido.staking_router.get_all_staking_module_digests = Mock(return_value=[])
     depositor_bot._phase_seed = Mock(return_value=PhaseOutcome.SKIPPED)
     depositor_bot._phase_full_and_topup = Mock(return_value=PhaseOutcome.SKIPPED)
 
-    depositor_bot._execute_actual()
+    depositor_bot._execute_actual(BLOCK_NUMBER)
     depositor_bot._phase_full_and_topup.assert_called_once()
 
 
@@ -1045,14 +1047,14 @@ def test_execute_actual_top_up_gateway_paused_gates_topup_off(depositor_bot):
     """ENABLE_TOP_UP on but TopUpGateway paused → top-ups disabled this iteration (top_up_enabled=False)."""
     variables.ENABLE_TOP_UP = True
     depositor_bot.w3.lido.topup_gateway.is_paused = Mock(return_value=True)
-    depositor_bot._refresh_modules_state = Mock()
+    depositor_bot._refresh_state = Mock()
     depositor_bot.w3.lido.lido.get_depositable_ether = Mock(return_value=100)
     depositor_bot.w3.lido.staking_router.get_deposit_allocations = Mock(return_value=(0, [], []))
     depositor_bot.w3.lido.staking_router.get_all_staking_module_digests = Mock(return_value=[])
     depositor_bot._phase_seed = Mock(return_value=PhaseOutcome.SKIPPED)
     depositor_bot._phase_full_and_topup = Mock(return_value=PhaseOutcome.SKIPPED)
 
-    depositor_bot._execute_actual()
+    depositor_bot._execute_actual(BLOCK_NUMBER)
     depositor_bot._phase_full_and_topup.assert_called_once()
     assert depositor_bot._phase_full_and_topup.call_args.args[-1] is False  # top_up_enabled (gateway paused)
 
@@ -1061,7 +1063,7 @@ def test_execute_actual_top_up_gateway_paused_gates_topup_off(depositor_bot):
 def test_execute_actual_deposits_paused_skips_phase_a_and_passes_flag(depositor_bot):
     """Deposits paused → Phase A (seed deposits) skipped; Phase B runs with deposits_paused=True (top-ups only)."""
     variables.ENABLE_TOP_UP = True
-    depositor_bot._refresh_modules_state = Mock()
+    depositor_bot._refresh_state = Mock()
     depositor_bot.w3.lido.lido.get_depositable_ether = Mock(return_value=100)
     depositor_bot.w3.lido.deposit_security_module.is_deposits_paused = Mock(return_value=True)
     depositor_bot.w3.lido.staking_router.get_deposit_allocations = Mock(return_value=(0, [], []))
@@ -1069,7 +1071,7 @@ def test_execute_actual_deposits_paused_skips_phase_a_and_passes_flag(depositor_
     depositor_bot._phase_seed = Mock()
     depositor_bot._phase_full_and_topup = Mock(return_value=PhaseOutcome.SKIPPED)
 
-    depositor_bot._execute_actual()
+    depositor_bot._execute_actual(BLOCK_NUMBER)
 
     depositor_bot._phase_seed.assert_not_called()  # Phase A is deposits-only → skipped while paused
     depositor_bot._phase_full_and_topup.assert_called_once()
@@ -1079,13 +1081,13 @@ def test_execute_actual_deposits_paused_skips_phase_a_and_passes_flag(depositor_
 @pytest.mark.unit
 def test_execute_actual_both_phases_return_false(depositor_bot):
     variables.ENABLE_TOP_UP = False
-    depositor_bot._refresh_modules_state = Mock()
+    depositor_bot._refresh_state = Mock()
     depositor_bot.w3.lido.lido.get_depositable_ether = Mock(return_value=100)
     depositor_bot.w3.lido.staking_router.get_deposit_allocations = Mock(return_value=(0, [], []))
     depositor_bot.w3.lido.staking_router.get_all_staking_module_digests = Mock(return_value=[])
     depositor_bot._phase_seed = Mock(return_value=PhaseOutcome.SKIPPED)
 
-    assert depositor_bot._execute_actual() is False
+    assert depositor_bot._execute_actual(BLOCK_NUMBER) is False
 
 
 @pytest.mark.unit
@@ -1132,7 +1134,7 @@ class TestExecuteActualScheduling(unittest.TestCase):
         variables.ENABLE_TOP_UP = True
         variables.DEPOSIT_MODULES_WHITELIST = [5, 1]
         self.bot = _make_bot()
-        self.bot._refresh_modules_state = Mock()
+        self.bot._refresh_state = Mock()
         self.bot._common_preconditions = Mock(return_value=True)
         self.bot.w3.lido.deposit_security_module.is_deposits_paused = Mock(return_value=False)
         self.bot.w3.lido.lido.get_depositable_ether = Mock(return_value=100)
@@ -1166,25 +1168,25 @@ class TestExecuteActualScheduling(unittest.TestCase):
     def test_A1_deposit_distance_not_passed(self):
         self._set_alloc(seed=[100, 0], topup=[0, 0])
         self.bot.w3.lido.deposit_security_module.is_min_deposit_distance_passed = Mock(return_value=False)
-        self.assertTrue(self.bot._execute_actual())  # distance-backoff: +BBE instead of polling every block
+        self.assertTrue(self.bot._execute_actual(BLOCK_NUMBER))  # distance-backoff: +BBE instead of polling every block
 
     def test_A2_deposit_sent(self):
         self._set_alloc(seed=[100, 0], topup=[0, 0])
         self.bot._deposit_to_module = Mock(return_value=True)
-        self.assertTrue(self.bot._execute_actual())  # +BBE
+        self.assertTrue(self.bot._execute_actual(BLOCK_NUMBER))  # +BBE
         self.bot._deposit_to_module.assert_called_once_with(5)
 
     def test_A3_deposit_failed(self):
         self._set_alloc(seed=[100, 0], topup=[0, 0])
         self.bot._deposit_to_module = Mock(return_value=False)
-        self.assertFalse(self.bot._execute_actual())  # +1
+        self.assertFalse(self.bot._execute_actual(BLOCK_NUMBER))  # +1
         self.bot._deposit_to_module.assert_called_once_with(5)
 
     def test_A4_quorum_retained_wait(self):
         self._set_alloc(seed=[100, 0], topup=[0, 0])
         self.bot._get_quorum = Mock(return_value=None)  # no quorum now, heartbeat fresh → retained
         self.bot._deposit_to_module = Mock(return_value=True)
-        self.assertFalse(self.bot._execute_actual())  # +1
+        self.assertFalse(self.bot._execute_actual(BLOCK_NUMBER))  # +1
         self.bot._deposit_to_module.assert_not_called()
 
     def test_A5_quorum_stale_phase_a_skips(self):
@@ -1193,7 +1195,7 @@ class TestExecuteActualScheduling(unittest.TestCase):
         self._stale_quorum(5)
         self.bot._deposit_to_module = Mock(return_value=True)
         self.bot._top_up_to_module = Mock(return_value=PhaseOutcome.SENT)
-        self.assertFalse(self.bot._execute_actual())  # +1
+        self.assertFalse(self.bot._execute_actual(BLOCK_NUMBER))  # +1
         self.bot._deposit_to_module.assert_not_called()
         self.bot._top_up_to_module.assert_not_called()
 
@@ -1215,7 +1217,7 @@ class TestExecuteActualScheduling(unittest.TestCase):
         self.bot.w3.lido.staking_router.get_deposit_allocations = Mock(side_effect=alloc)
         self.bot._get_quorum = Mock(side_effect=lambda module_id: ['msg'] if module_id == 2 else None)  # only m2 has quorum
 
-        self.assertFalse(self.bot._execute_actual())  # WAIT on priority m5 (+1)
+        self.assertFalse(self.bot._execute_actual(BLOCK_NUMBER))  # WAIT on priority m5 (+1)
         self.bot._deposit_to_module.assert_not_called()  # did NOT divert to the ready m2
 
     # ─── B. top-up candidate (Phase B 0x02) ────────────────────
@@ -1224,19 +1226,19 @@ class TestExecuteActualScheduling(unittest.TestCase):
         self._set_alloc(seed=[0, 0], topup=[100, 0])
         self.bot.w3.lido.topup_gateway.is_block_distance_passed = Mock(return_value=False)
         self.bot._top_up_to_module = Mock(return_value=PhaseOutcome.SENT)
-        self.assertTrue(self.bot._execute_actual())  # distance-backoff: +BBE instead of polling every block
+        self.assertTrue(self.bot._execute_actual(BLOCK_NUMBER))  # distance-backoff: +BBE instead of polling every block
         self.bot._top_up_to_module.assert_not_called()
 
     def test_B4_top_up_sent(self):
         self._set_alloc(seed=[0, 0], topup=[100, 0])
         self.bot._top_up_to_module = Mock(return_value=PhaseOutcome.SENT)
-        self.assertTrue(self.bot._execute_actual())  # +BBE
+        self.assertTrue(self.bot._execute_actual(BLOCK_NUMBER))  # +BBE
         self.bot._top_up_to_module.assert_called_once()
 
     def test_B5_top_up_failed(self):
         self._set_alloc(seed=[0, 0], topup=[100, 0])
         self.bot._top_up_to_module = Mock(return_value=PhaseOutcome.TX_FAILED)
-        self.assertFalse(self.bot._execute_actual())  # +1
+        self.assertFalse(self.bot._execute_actual(BLOCK_NUMBER))  # +1
         self.bot._top_up_to_module.assert_called_once()
 
 
@@ -1944,8 +1946,6 @@ def test_zero_quorum_still_refuses_to_deposit(depositor_bot):
 @pytest.mark.unit
 def test_depositor_is_ready_only_after_a_cycle_on_a_synced_data_bus(depositor_bot, block_data, monkeypatch):
     monkeypatch.setattr(healthcheck_pulse, '_ready', healthcheck_pulse.threading.Event())
-    depositor_bot._check_balance = Mock()
-    depositor_bot._check_guardian_delegates = Mock()
     depositor_bot._execute_actual = Mock(return_value=False)
 
     depositor_bot._transport.synced = False
@@ -1965,8 +1965,6 @@ def test_depositor_is_ready_only_after_a_cycle_on_a_synced_data_bus(depositor_bo
 @pytest.mark.unit
 def test_depositor_is_not_ready_when_the_cycle_fails(depositor_bot, block_data, monkeypatch):
     monkeypatch.setattr(healthcheck_pulse, '_ready', healthcheck_pulse.threading.Event())
-    depositor_bot._check_balance = Mock()
-    depositor_bot._check_guardian_delegates = Mock()
     depositor_bot._execute_actual = Mock(side_effect=RuntimeError('rpc down'))
     depositor_bot._transport.synced = True
 
@@ -1974,3 +1972,64 @@ def test_depositor_is_not_ready_when_the_cycle_fails(depositor_bot, block_data, 
         depositor_bot.execute(block_data)
 
     assert not healthcheck_pulse.is_ready()
+
+
+def _idle_bot(depositor_bot, synced=True):
+    depositor_bot.w3.lido.lido.get_depositable_ether = Mock(return_value=0)
+    depositor_bot._check_balance = Mock()
+    depositor_bot._check_guardian_delegates = Mock()
+    depositor_bot._refresh_modules_state = Mock()
+    depositor_bot._transport.synced = synced
+    return depositor_bot
+
+
+@pytest.mark.unit
+def test_empty_buffer_refreshes_once_per_bbe_blocks(depositor_bot):
+    """An empty buffer returns False and retries every block; the full refresh must not run on each of them."""
+    bot = _idle_bot(depositor_bot)
+    bbe = variables.BLOCKS_BETWEEN_EXECUTION
+
+    for block_number in range(BLOCK_NUMBER, BLOCK_NUMBER + 2 * bbe + 1):
+        assert bot._execute_actual(block_number) is False
+
+    assert bot._refresh_modules_state.call_count == 3
+    assert bot._check_balance.call_count == 3
+    assert bot._check_guardian_delegates.call_count == 3
+    assert bot._last_refresh_block == BLOCK_NUMBER + 2 * bbe
+
+
+@pytest.mark.unit
+def test_non_empty_buffer_refreshes_every_cycle(depositor_bot):
+    """Deposit decisions read the quorum heartbeat, so it must be current whenever there is ether to act on."""
+    bot = _idle_bot(depositor_bot)
+    bot._execute_actual(BLOCK_NUMBER)
+
+    bot.w3.lido.lido.get_depositable_ether = Mock(return_value=100)
+    bot._common_preconditions = Mock(return_value=False)
+    bot._execute_actual(BLOCK_NUMBER + 1)
+    bot._execute_actual(BLOCK_NUMBER + 2)
+
+    assert bot._refresh_modules_state.call_count == 3
+
+
+@pytest.mark.unit
+def test_empty_buffer_refreshes_every_block_until_data_bus_synced(depositor_bot):
+    """Readiness waits for a synced Data Bus, and the bus is only fetched by the refresh."""
+    bot = _idle_bot(depositor_bot, synced=False)
+
+    bot._execute_actual(BLOCK_NUMBER)
+    bot._execute_actual(BLOCK_NUMBER + 1)
+
+    assert bot._refresh_modules_state.call_count == 2
+
+
+@pytest.mark.unit
+def test_failed_refresh_is_retried_on_next_block(depositor_bot):
+    bot = _idle_bot(depositor_bot)
+    bot._refresh_modules_state = Mock(side_effect=[RuntimeError('rpc down'), None])
+
+    with pytest.raises(RuntimeError):
+        bot._execute_actual(BLOCK_NUMBER)
+    bot._execute_actual(BLOCK_NUMBER + 1)
+
+    assert bot._last_refresh_block == BLOCK_NUMBER + 1

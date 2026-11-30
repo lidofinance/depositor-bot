@@ -193,6 +193,7 @@ class DepositorBot:
         # Resolved once here so it is never unset, then re-resolved every iteration.
         self._topup_path = TopUpPath.DIRECT
         self._validate_topup_delegation()
+        self._last_refresh_block: int | None = None
         now = datetime.now()
         self._module_last_heart_beat: dict[int, datetime] = {module_id: now for module_id in variables.DEPOSIT_MODULES_WHITELIST}
         for module_id in variables.DEPOSIT_MODULES_WHITELIST:
@@ -217,10 +218,7 @@ class DepositorBot:
 
     def execute(self, block: BlockData) -> bool:
         logger.info({'msg': 'Depositor iteration start.', 'block_number': block.get('number')})
-        self._check_balance()
-        self._check_guardian_delegates()
-
-        result = self._execute_actual()
+        result = self._execute_actual(block['number'])
         BOT_LAST_CYCLE_TIMESTAMP.set(time.time())
         logger.info({'msg': 'Depositor iteration finished.', 'value': result})
         # Ready once a cycle has run on current guardian messages: the Data Bus backfill reached the chain head.
@@ -241,10 +239,7 @@ class DepositorBot:
             return False
         return True
 
-    def _execute_actual(self) -> bool:
-        # Step 0: refresh quorum + gas metrics for all whitelisted modules.
-        self._refresh_modules_state()
-
+    def _execute_actual(self, block_number: int) -> bool:
         # isDepositsPaused is read before the depositable-ether guard so DEPOSITS_PAUSED is always
         # current — the pause state is important to monitor even when the buffer is empty.
         deposits_paused = self.w3.lido.deposit_security_module.is_deposits_paused()
@@ -256,8 +251,7 @@ class DepositorBot:
         # buffer is the common idle state, and it would pin them indefinitely. A delegate can be
         # rotated or revoked, and the delegation contract terminated, under a running bot; each turns
         # every top-up into a revert, and this metric is how that gets noticed. Costs at most four
-        # `eth_call`s per iteration, on top of the per-module reads `_refresh_modules_state()` already
-        # does before the same early returns.
+        # `eth_call`s per iteration.
         # Not a gate — an unusable path still lets the tx be built and fail loudly on the dry-run,
         # which says more than skipping early.
         top_up_enabled = False
@@ -275,8 +269,13 @@ class DepositorBot:
         DEPOSITABLE_ETHER.set(depositable_ether)
         logger.info({'msg': 'Depositable ether.', 'value': depositable_ether})
         if depositable_ether == 0:
+            # An empty buffer retries every block, so the full refresh runs only every BLOCKS_BETWEEN_EXECUTION blocks.
+            if self._refresh_due(block_number):
+                self._refresh_state(block_number)
             logger.info({'msg': 'No depositable ether — skip iteration.'})
             return False
+
+        self._refresh_state(block_number)
 
         # Abnormal protocol state — restart immediately: return False so the Executor re-checks
         # on the next block (not a backoff), to resume as soon as the state recovers.
@@ -326,6 +325,19 @@ class DepositorBot:
 
         logger.info({'msg': 'Phase B finished.', 'outcome': outcome.value})
         return outcome.is_backoff
+
+    def _refresh_due(self, block_number: int) -> bool:
+        return (
+            self._last_refresh_block is None
+            or not self._transport.synced
+            or block_number - self._last_refresh_block >= variables.BLOCKS_BETWEEN_EXECUTION
+        )
+
+    def _refresh_state(self, block_number: int) -> None:
+        self._check_balance()
+        self._check_guardian_delegates()
+        self._refresh_modules_state()
+        self._last_refresh_block = block_number
 
     def _refresh_modules_state(self) -> None:
         """Update last-quorum heart_beat (cooldown source) and run gas-price probe for metrics, for all whitelisted modules."""

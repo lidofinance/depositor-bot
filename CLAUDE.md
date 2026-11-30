@@ -95,6 +95,8 @@ This means all contract access throughout the codebase goes through `w3.lido.<co
 
 Each bot is driven by `Executor` (`src/blockchain/executor.py`), which polls for new blocks and calls `bot.execute(block)` on each cycle. The return value matters: `True` advances by `BLOCKS_BETWEEN_EXECUTION` blocks (normal operation), `False` retries on the very next block.
 
+The depositor's empty-buffer exit returns `False`, so the idle bot cycles every block. Each idle cycle reads only the pause flags, top-up gates and `getDepositableEther`; the full refresh (`_refresh_state`: balances, guardian delegates, per-module gas and quorum, Data Bus fetch) runs every `BLOCKS_BETWEEN_EXECUTION` blocks, on every cycle with a non-empty buffer, and on every cycle until the Data Bus is synced. The quorum heartbeat is therefore up to one BBE period old when the buffer refills, which `QUORUM_RETENTION_MINUTES` (30) absorbs.
+
 Health (`src/metrics/healthcheck_pulse.py`): the executor calls `healthcheck_pulse.pulse()` every cycle, in-process — `/healthcheck` (liveness) fails after 10 minutes without one. There is deliberately no HTTP route that refreshes the pulse: the server listens on `0.0.0.0`, so such a route would let any client keep a stuck bot alive. `/ready` (readiness) flips to 200 once on `mark_ready()` and never back: each bot calls it after a cycle on a synced Data Bus (`OnchainTransportProvider.synced`), so a rollout keeps the old pod until the new one sees current guardian messages.
 
 ### Message transport and quorum logic (Depositor)
