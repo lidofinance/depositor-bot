@@ -138,6 +138,12 @@ DEPOSITS_PAUSED = Gauge(
     namespace=PROMETHEUS_PREFIX,
 )
 
+CAN_DEPOSIT = Gauge(
+    'can_deposit',
+    'Lido.canDeposit(), read on every iteration with a non-empty buffer.',
+    namespace=PROMETHEUS_PREFIX,
+)
+
 TOPUP_GATEWAY_PAUSED = Gauge(
     'topup_gateway_paused',
     '1 when TopUpGateway.isPaused() is true. 0 when ENABLE_TOP_UP=false.',

@@ -40,6 +40,7 @@ from metrics import healthcheck_pulse
 from metrics.metrics import (
     ACCOUNT_BALANCE,
     BOT_LAST_CYCLE_TIMESTAMP,
+    CAN_DEPOSIT,
     CURRENT_QUORUM_SIZE,
     DEPOSIT_AMOUNT_OK,
     DEPOSITABLE_ETHER,
@@ -235,7 +236,9 @@ class DepositorBot:
         re-checks on the very next block (+1), not the BBE backoff: we want to resume the moment the
         state recovers. Logs the failed condition.
         """
-        if not self.w3.lido.lido.can_deposit():
+        can_deposit = self.w3.lido.lido.can_deposit()
+        CAN_DEPOSIT.set(int(can_deposit))
+        if not can_deposit:
             logger.info({'msg': 'Lido.canDeposit() is false.'})
             return False
         return True
@@ -343,7 +346,6 @@ class DepositorBot:
 
     def _refresh_modules_state(self) -> None:
         """Update last-quorum heart_beat (cooldown source) and run gas-price probe for metrics, for all whitelisted modules."""
-        now = datetime.now()
         logger.info(
             {
                 'msg': 'Refresh modules state (quorum heartbeats + gas metrics).',
@@ -361,15 +363,16 @@ class DepositorBot:
             # QUORUM_STATE stale at whatever it last was.
             state = self._resolve_quorum(module_id)
             if state is QuorumState.READY:
-                self._module_last_heart_beat[module_id] = now
-                MODULE_QUORUM_LAST_SEEN_TIMESTAMP.labels(module_id).set(now.timestamp())
                 logger.info({'msg': 'Module has quorum — heartbeat refreshed.', 'module_id': module_id})
             else:
                 logger.info({'msg': 'Module has no quorum right now.', 'module_id': module_id})
 
     def _resolve_quorum(self, module_id: int) -> QuorumState:
-        """Read the guardian quorum and apply the retention window (replaces _is_in_cooldown)."""
+        """Read the guardian quorum and apply the retention window (replaces _is_in_cooldown). A quorum refreshes the heartbeat."""
         if self._get_quorum(module_id):
+            now = datetime.now()
+            self._module_last_heart_beat[module_id] = now
+            MODULE_QUORUM_LAST_SEEN_TIMESTAMP.labels(module_id).set(now.timestamp())
             QUORUM_STATE.labels(module_id).state(QuorumState.READY)
             return QuorumState.READY
         last = self._module_last_heart_beat[module_id]

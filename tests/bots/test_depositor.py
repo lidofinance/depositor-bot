@@ -213,6 +213,21 @@ class TestResolveQuorum(unittest.TestCase):
         self.bot._module_last_heart_beat[1] = datetime.now() - timedelta(minutes=variables.QUORUM_RETENTION_MINUTES, seconds=-1)
         self.assertIs(QuorumState.RETAINED, self.bot._resolve_quorum(1))
 
+    def test_ready_refreshes_heartbeat(self):
+        """Any cycle that sees the quorum — a deposit attempt too, not only the periodic refresh — counts
+        as the last sighting, so a quorum lost right after a failed tx is retained, not stale."""
+        old = datetime.now() - timedelta(minutes=variables.QUORUM_RETENTION_MINUTES + 1)
+        self.bot._module_last_heart_beat[1] = old
+        self.bot._get_quorum = Mock(return_value=['msg'])
+
+        with mock.patch('bots.depositor.MODULE_QUORUM_LAST_SEEN_TIMESTAMP') as gauge:
+            self.bot._resolve_quorum(1)
+        self.assertGreater(self.bot._module_last_heart_beat[1], old)
+        gauge.labels.assert_called_once_with(1)
+
+        self.bot._get_quorum = Mock(return_value=None)
+        self.assertIs(QuorumState.RETAINED, self.bot._resolve_quorum(1))
+
     def test_reports_state_via_enum_metric_not_a_numeric_gauge(self):
         """QUORUM_STATE is a prometheus_client.Enum — driven with .state(<QuorumState member>),
         never .set(<int>). A regression here would silently produce a numeric-again series."""
@@ -242,6 +257,16 @@ class TestCommonPreconditions(unittest.TestCase):
     def test_fails_when_lido_cannot_deposit(self):
         self.bot.w3.lido.lido.can_deposit = Mock(return_value=False)
         self.assertFalse(self.bot._common_preconditions())
+
+    def test_reports_can_deposit_metric(self):
+        """canDeposit() ends the cycle before any module is evaluated, so phase_outcome keeps an older
+        reason; the metric is what shows this one."""
+        with mock.patch('bots.depositor.CAN_DEPOSIT') as gauge:
+            self.bot._common_preconditions()
+            self.bot.w3.lido.lido.can_deposit = Mock(return_value=False)
+            self.bot._common_preconditions()
+
+        self.assertEqual([mock.call(1), mock.call(0)], gauge.set.call_args_list)
 
     def test_passes_when_quorum_zero_so_top_ups_are_not_blocked(self):
         self.bot.w3.lido.deposit_security_module.get_guardian_quorum = Mock(return_value=0)
@@ -882,6 +907,7 @@ def depositor_bot(
             )
         bot.w3.lido.deposit_security_module.is_deposits_paused = Mock(return_value=False)
         bot.w3.lido.topup_gateway.is_paused = Mock(return_value=False)
+        bot.w3.lido.lido.can_deposit = Mock(return_value=True)
         # Huge SR per-block top-up cap so _top_up_to_module never caps in these tests; the cap itself
         # is covered by TestTopUpToModuleCap.
         bot.w3.lido.staking_router.get_max_top_up_per_block_gwei = Mock(return_value=10**18)
