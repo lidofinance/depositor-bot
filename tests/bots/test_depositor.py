@@ -2000,17 +2000,18 @@ def test_empty_buffer_refreshes_once_per_bbe_blocks(depositor_bot):
 
 
 @pytest.mark.unit
-def test_non_empty_buffer_refreshes_every_cycle(depositor_bot):
-    """Deposit decisions read the quorum heartbeat, so it must be current whenever there is ether to act on."""
+def test_blocked_non_empty_buffer_refreshes_once_per_bbe_blocks(depositor_bot):
+    """A non-empty buffer that cannot be acted on also returns False and retries every block. The deposit
+    decision reads the quorum itself, so the refresh is rate-limited regardless of the buffer."""
     bot = _idle_bot(depositor_bot)
-    bot._execute_actual(BLOCK_NUMBER)
-
     bot.w3.lido.lido.get_depositable_ether = Mock(return_value=100)
     bot._common_preconditions = Mock(return_value=False)
-    bot._execute_actual(BLOCK_NUMBER + 1)
-    bot._execute_actual(BLOCK_NUMBER + 2)
+    bbe = variables.BLOCKS_BETWEEN_EXECUTION
 
-    assert bot._refresh_modules_state.call_count == 3
+    for block_number in range(BLOCK_NUMBER, BLOCK_NUMBER + bbe + 1):
+        assert bot._execute_actual(block_number) is False
+
+    assert bot._refresh_modules_state.call_count == 2
 
 
 @pytest.mark.unit
@@ -2034,26 +2035,6 @@ def test_failed_refresh_is_retried_on_next_block(depositor_bot):
     bot._execute_actual(BLOCK_NUMBER + 1)
 
     assert bot._last_refresh_block == BLOCK_NUMBER + 1
-
-
-@pytest.mark.unit
-def test_refilled_buffer_refreshes_before_deciding(depositor_bot):
-    """The heartbeat read by the deposit decision must come from this cycle, not from the last idle refresh."""
-    bot = _idle_bot(depositor_bot)
-    bot._execute_actual(BLOCK_NUMBER)
-
-    order = Mock()
-    bot._refresh_modules_state = order.refresh
-    bot._phase_seed = order.phase_seed
-    bot._phase_seed.return_value = PhaseOutcome.SENT
-    bot._common_preconditions = Mock(return_value=True)
-    bot.w3.lido.lido.get_depositable_ether = Mock(return_value=100)
-    bot.w3.lido.staking_router.get_deposit_allocations = Mock(return_value=(0, [], []))
-    bot.w3.lido.staking_router.get_all_staking_module_digests = Mock(return_value=[])
-
-    bot._execute_actual(BLOCK_NUMBER + 1)
-
-    assert [c[0] for c in order.mock_calls[:2]] == ['refresh', 'phase_seed']
 
 
 @pytest.mark.unit

@@ -269,7 +269,7 @@ class DepositorBot:
         depositable_ether = self.w3.lido.lido.get_depositable_ether()
         DEPOSITABLE_ETHER.set(depositable_ether)
         logger.info({'msg': 'Depositable ether.', 'value': depositable_ether})
-        if self._needs_refresh(block_number, depositable_ether):
+        if self._needs_refresh(block_number):
             self._refresh_state(block_number)
 
         if depositable_ether == 0:
@@ -325,11 +325,13 @@ class DepositorBot:
         logger.info({'msg': 'Phase B finished.', 'outcome': outcome.value})
         return outcome.is_backoff
 
-    def _needs_refresh(self, block_number: int, depositable_ether: int) -> bool:
-        """Every cycle with a non-empty buffer. With an empty buffer the bot cycles every block, so once per BLOCKS_BETWEEN_EXECUTION."""
-        if depositable_ether > 0 or self._last_refresh_block is None or not self._transport.synced:
-            return True
-        return block_number - self._last_refresh_block >= variables.BLOCKS_BETWEEN_EXECUTION
+    def _needs_refresh(self, block_number: int) -> bool:
+        """Once per BLOCKS_BETWEEN_EXECUTION: a cycle returning False retries every block, which must not refresh each time."""
+        return (
+            self._last_refresh_block is None
+            or not self._transport.synced
+            or block_number - self._last_refresh_block >= variables.BLOCKS_BETWEEN_EXECUTION
+        )
 
     def _refresh_state(self, block_number: int) -> None:
         """Balances, guardian delegates and per-module gas/quorum state."""
