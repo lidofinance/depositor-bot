@@ -356,7 +356,7 @@ class DepositorBot:
             # Probe gas-price strategy purely for metrics — gas is re-checked right before the tx is sent.
             self._select_strategy(module_id).is_gas_price_ok(module_id)
             # Route through _resolve_quorum (not a bare _get_quorum call) so QUORUM_STATE is refreshed
-            # for every whitelisted module every cycle — otherwise a module that's never actually
+            # for every whitelisted module on every refresh (see _needs_refresh) — otherwise a module that's never actually
             # attempted this cycle (top-up-only cycle, lost the priority race, zero allocation) leaves
             # QUORUM_STATE stale at whatever it last was.
             state = self._resolve_quorum(module_id)

@@ -1975,7 +1975,7 @@ def test_depositor_is_not_ready_when_the_cycle_fails(depositor_bot, block_data, 
     assert not healthcheck_pulse.is_ready()
 
 
-def _idle_bot(depositor_bot, synced=True):
+def _refresh_spy_bot(depositor_bot, synced=True):
     depositor_bot.w3.lido.lido.get_depositable_ether = Mock(return_value=0)
     depositor_bot._check_balance = Mock()
     depositor_bot._check_guardian_delegates = Mock()
@@ -1987,7 +1987,7 @@ def _idle_bot(depositor_bot, synced=True):
 @pytest.mark.unit
 def test_empty_buffer_refreshes_once_per_bbe_blocks(depositor_bot):
     """An empty buffer returns False and retries every block; the full refresh must not run on each of them."""
-    bot = _idle_bot(depositor_bot)
+    bot = _refresh_spy_bot(depositor_bot)
     bbe = variables.BLOCKS_BETWEEN_EXECUTION
 
     for block_number in range(BLOCK_NUMBER, BLOCK_NUMBER + 2 * bbe + 1):
@@ -2003,7 +2003,7 @@ def test_empty_buffer_refreshes_once_per_bbe_blocks(depositor_bot):
 def test_blocked_non_empty_buffer_refreshes_once_per_bbe_blocks(depositor_bot):
     """A non-empty buffer that cannot be acted on also returns False and retries every block. The deposit
     decision reads the quorum itself, so the refresh is rate-limited regardless of the buffer."""
-    bot = _idle_bot(depositor_bot)
+    bot = _refresh_spy_bot(depositor_bot)
     bot.w3.lido.lido.get_depositable_ether = Mock(return_value=100)
     bot._common_preconditions = Mock(return_value=False)
     bbe = variables.BLOCKS_BETWEEN_EXECUTION
@@ -2017,7 +2017,7 @@ def test_blocked_non_empty_buffer_refreshes_once_per_bbe_blocks(depositor_bot):
 @pytest.mark.unit
 def test_empty_buffer_refreshes_every_block_until_data_bus_synced(depositor_bot):
     """Readiness waits for a synced Data Bus, and the bus is only fetched by the refresh."""
-    bot = _idle_bot(depositor_bot, synced=False)
+    bot = _refresh_spy_bot(depositor_bot, synced=False)
 
     bot._execute_actual(BLOCK_NUMBER)
     bot._execute_actual(BLOCK_NUMBER + 1)
@@ -2027,7 +2027,7 @@ def test_empty_buffer_refreshes_every_block_until_data_bus_synced(depositor_bot)
 
 @pytest.mark.unit
 def test_failed_refresh_is_retried_on_next_block(depositor_bot):
-    bot = _idle_bot(depositor_bot)
+    bot = _refresh_spy_bot(depositor_bot)
     bot._refresh_modules_state = Mock(side_effect=[RuntimeError('rpc down'), None])
 
     with pytest.raises(RuntimeError):
@@ -2039,7 +2039,7 @@ def test_failed_refresh_is_retried_on_next_block(depositor_bot):
 
 @pytest.mark.unit
 def test_refresh_publishes_its_timestamp(depositor_bot):
-    bot = _idle_bot(depositor_bot)
+    bot = _refresh_spy_bot(depositor_bot)
 
     with mock.patch('bots.depositor.STATE_REFRESH_TIMESTAMP') as gauge:
         bot._execute_actual(BLOCK_NUMBER)
