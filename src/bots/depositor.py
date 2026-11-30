@@ -268,14 +268,12 @@ class DepositorBot:
         depositable_ether = self.w3.lido.lido.get_depositable_ether()
         DEPOSITABLE_ETHER.set(depositable_ether)
         logger.info({'msg': 'Depositable ether.', 'value': depositable_ether})
+        if self._needs_refresh(block_number, depositable_ether):
+            self._refresh_state(block_number)
+
         if depositable_ether == 0:
-            # An empty buffer retries every block, so the full refresh runs only every BLOCKS_BETWEEN_EXECUTION blocks.
-            if self._refresh_due(block_number):
-                self._refresh_state(block_number)
             logger.info({'msg': 'No depositable ether — skip iteration.'})
             return False
-
-        self._refresh_state(block_number)
 
         # Abnormal protocol state — restart immediately: return False so the Executor re-checks
         # on the next block (not a backoff), to resume as soon as the state recovers.
@@ -326,14 +324,14 @@ class DepositorBot:
         logger.info({'msg': 'Phase B finished.', 'outcome': outcome.value})
         return outcome.is_backoff
 
-    def _refresh_due(self, block_number: int) -> bool:
-        return (
-            self._last_refresh_block is None
-            or not self._transport.synced
-            or block_number - self._last_refresh_block >= variables.BLOCKS_BETWEEN_EXECUTION
-        )
+    def _needs_refresh(self, block_number: int, depositable_ether: int) -> bool:
+        """Every cycle that can act. With an empty buffer the bot cycles every block, so once per BLOCKS_BETWEEN_EXECUTION."""
+        if depositable_ether > 0 or self._last_refresh_block is None or not self._transport.synced:
+            return True
+        return block_number - self._last_refresh_block >= variables.BLOCKS_BETWEEN_EXECUTION
 
     def _refresh_state(self, block_number: int) -> None:
+        """Balances, guardian delegates and per-module gas/quorum state."""
         self._check_balance()
         self._check_guardian_delegates()
         self._refresh_modules_state()
