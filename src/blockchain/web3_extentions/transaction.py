@@ -17,6 +17,8 @@ from metrics.metrics import TX_SEND
 
 logger = logging.getLogger(__name__)
 
+RECEIPT_POLL_LATENCY_SECONDS = 1
+
 
 class TransactionUtils(Module):
     w3: Web3
@@ -115,7 +117,9 @@ class TransactionUtils(Module):
         logger.info({'msg': 'Transaction send to private relay.', 'tx_hash': tx_hash})
 
         try:
-            tx_receipt = self.w3.eth.wait_for_transaction_receipt(tx_hash, (timeout_in_blocks + 1) * SLOT_TIME)
+            tx_receipt = self.w3.eth.wait_for_transaction_receipt(
+                tx_hash, (timeout_in_blocks + 1) * SLOT_TIME, poll_latency=RECEIPT_POLL_LATENCY_SECONDS
+            )
         except TimeExhausted:
             logger.warning({'msg': 'Sent transaction not included in blockchain before timeout.', 'tx_hash': tx_hash})
             return False
@@ -132,7 +136,9 @@ class TransactionUtils(Module):
 
         logger.info({'msg': 'Transaction sent.', 'value': tx_hash.hex()})
         try:
-            tx_receipt = self.w3.eth.wait_for_transaction_receipt(tx_hash, (timeout_in_blocks + 1) * SLOT_TIME)
+            tx_receipt = self.w3.eth.wait_for_transaction_receipt(
+                tx_hash, (timeout_in_blocks + 1) * SLOT_TIME, poll_latency=RECEIPT_POLL_LATENCY_SECONDS
+            )
         except TimeExhausted:
             logger.warning({'msg': 'Sent transaction not included in blockchain before timeout.', 'value': tx_hash.hex()})
             return False
