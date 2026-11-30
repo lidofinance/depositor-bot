@@ -6,7 +6,7 @@ from hexbytes import HexBytes
 from web3.exceptions import ContractLogicError
 
 import variables
-from blockchain.web3_extentions.transaction import TransactionUtils
+from blockchain.web3_extentions.transaction import RECEIPT_POLL_LATENCY_SECONDS, TransactionUtils
 
 
 @pytest.mark.unit
@@ -88,6 +88,21 @@ def test_relay_send_reports_receipt_status(web3_lido_unit, status, expected):
     with patch('blockchain.web3_extentions.transaction.PrivateRelayClient') as relay:
         relay.return_value.send_private_tx = Mock(return_value=HexBytes('0x' + 'ab' * 32))
         assert web3_lido_unit.transaction.relay_send(_signed_tx(), 6) is expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('send', ['classic_send', 'relay_send'])
+def test_send_polls_receipt_once_per_second(web3_lido_unit, send):
+    """web3 polls every 0.1s by default: up to ~840 eth_getTransactionReceipt per tx at the 84s timeout."""
+    web3_lido_unit.eth.send_raw_transaction = Mock(return_value=HexBytes('0x' + 'ab' * 32))
+    web3_lido_unit.eth.wait_for_transaction_receipt = Mock(return_value=_receipt(1))
+
+    with patch('blockchain.web3_extentions.transaction.PrivateRelayClient') as relay:
+        relay.return_value.send_private_tx = Mock(return_value=HexBytes('0x' + 'ab' * 32))
+        getattr(web3_lido_unit.transaction, send)(_signed_tx(), 6)
+
+    _, kwargs = web3_lido_unit.eth.wait_for_transaction_receipt.call_args
+    assert kwargs['poll_latency'] == RECEIPT_POLL_LATENCY_SECONDS == 1
 
 
 @pytest.mark.unit
