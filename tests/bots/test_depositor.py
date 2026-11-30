@@ -261,7 +261,7 @@ class TestCommonPreconditions(unittest.TestCase):
     def test_reports_can_deposit_metric(self):
         """canDeposit() ends the cycle before any module is evaluated, so phase_outcome keeps an older
         reason; the metric is what shows this one."""
-        with mock.patch('bots.depositor.CAN_DEPOSIT') as gauge:
+        with mock.patch('bots.depositor.LIDO_CAN_DEPOSIT') as gauge:
             self.bot._common_preconditions()
             self.bot.w3.lido.lido.can_deposit = Mock(return_value=False)
             self.bot._common_preconditions()

@@ -138,8 +138,8 @@ DEPOSITS_PAUSED = Gauge(
     namespace=PROMETHEUS_PREFIX,
 )
 
-CAN_DEPOSIT = Gauge(
-    'can_deposit',
+LIDO_CAN_DEPOSIT = Gauge(
+    'lido_can_deposit',
     'Lido.canDeposit(), read on every iteration with a non-empty buffer.',
     namespace=PROMETHEUS_PREFIX,
 )

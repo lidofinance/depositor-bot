@@ -40,13 +40,13 @@ from metrics import healthcheck_pulse
 from metrics.metrics import (
     ACCOUNT_BALANCE,
     BOT_LAST_CYCLE_TIMESTAMP,
-    CAN_DEPOSIT,
     CURRENT_QUORUM_SIZE,
     DEPOSIT_AMOUNT_OK,
     DEPOSITABLE_ETHER,
     DEPOSITS_PAUSED,
     GUARDIAN_BALANCE,
     GUARDIAN_DELEGATE,
+    LIDO_CAN_DEPOSIT,
     MODULE_ALLOCATION,
     MODULE_CONTRACT_MISSING,
     MODULE_QUORUM_LAST_SEEN_TIMESTAMP,
@@ -237,7 +237,7 @@ class DepositorBot:
         state recovers. Logs the failed condition.
         """
         can_deposit = self.w3.lido.lido.can_deposit()
-        CAN_DEPOSIT.set(int(can_deposit))
+        LIDO_CAN_DEPOSIT.set(int(can_deposit))
         if not can_deposit:
             logger.info({'msg': 'Lido.canDeposit() is false.'})
             return False

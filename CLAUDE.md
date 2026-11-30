@@ -248,7 +248,7 @@ module's registry contract (NodeOperatorsRegistry / CSM), based on operator stak
 submission order. That logic lives outside this repo and this repo has no metric for it — don't go
 looking for one.
 
-Check, in order: `deposits_paused`, `depositable_ether`, `can_deposit`, `module_contract_missing{module_id}`,
+Check, in order: `deposits_paused`, `depositable_ether`, `lido_can_deposit`, `module_contract_missing{module_id}`,
 `module_status{module_id}` + `module_allocation_wei{module_id, kind="seed"}`, `quorum_state{module_id}` (deposits require a
 signed guardian quorum; top-ups don't — this gate has no equivalent on the top-up path; it can be up to one
 `BLOCKS_BETWEEN_EXECUTION` period old, check `state_refresh_timestamp_seconds`),
