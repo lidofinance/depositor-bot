@@ -138,6 +138,16 @@ The general strategy uses a cubic formula to compute a recommended gas ceiling: 
 
 `TransactionUtils.send()` (`src/blockchain/web3_extentions/transaction.py`) builds an EIP-1559 transaction with dynamic gas estimation. If `RELAY_RPC` and `AUCTION_BUNDLER_PRIVATE_KEY` are configured, it attempts Flashbots relay first, falling back to classic broadcast on `PrivateRelayException`. When `CREATE_TRANSACTIONS=false` (default), the method logs and returns `True` without broadcasting — safe for dry runs.
 
+#### Optimistic top-ups (LIP-44, DSM v6)
+
+From DSM `version() == 6` top-ups go through `DSM.topUpBufferedEther` with explicit per-key limits and no CL
+proofs; TopUpGateway is gone from LidoLocator. Switched by `LidoContracts.optimistic_top_up_active()`, never a
+flag. Top-ups then share the DSM pause and the DSM-wide deposit distance with seed deposits, the permission is
+`DSM.getTopUpDepositor()` instead of `TOP_UP_ROLE`, and the bot runs its own CL-based front-run check before every
+call (`topup_front_run_detected`). Strategies: `optimistic_cmv2_strategy.py`, `optimistic_csm02_strategy.py`.
+**Full details: `docs/optimistic-top-ups.md`.** Cleanup after the mainnet vote: delete TopUpGateway, the
+proof-based strategies, `topup/proofs.py`, `beacon_state/proofs.py` and their tests.
+
 #### Delegated execution (EDF, LIP-37)
 
 `TopUpGateway.topUp` is the **only** permissioned call the bot makes (`TOP_UP_ROLE`, AccessControl). It can be sent by either identity, and **which one is used is resolved from chain state, not from configuration** — `DepositorBot._resolve_topup_path()`, once per iteration:

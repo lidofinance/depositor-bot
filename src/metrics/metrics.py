@@ -262,6 +262,16 @@ TOPUP_KEY_EXCLUDED = Counter(
     namespace=PROMETHEUS_PREFIX,
 )
 
+# LIP-44: the bot's own front-run check, independent from the council daemon. 1 means a key of the
+# module has a first valid deposit with foreign withdrawal credentials; the module gets no top-ups
+# until that changes. Alert on it: guardians should have paused the DSM already.
+TOPUP_FRONT_RUN_DETECTED = Gauge(
+    'topup_front_run_detected',
+    '1 when a deposited key of the module was front-run (first valid deposit with foreign withdrawal credentials).',
+    ['module_id'],
+    namespace=PROMETHEUS_PREFIX,
+)
+
 # --- Consolidation indexer ---
 
 CONSOLIDATION_PENDING_BATCHES = Gauge(
@@ -391,6 +401,7 @@ for _module_id in DEPOSIT_MODULES_WHITELIST:
     POSSIBLE_DEPOSITS_AMOUNT.labels(_module_id).set(0)
     DEPOSIT_AMOUNT_OK.labels(_module_id).set(0)
     MODULE_CONTRACT_MISSING.labels(_module_id).set(0)
+    TOPUP_FRONT_RUN_DETECTED.labels(_module_id).set(0)
 
 # Absent Gauges are indistinguishable from "feature disabled"; 0 is more honest.
 DEPOSITS_PAUSED.set(0)

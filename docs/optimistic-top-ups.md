@@ -1,0 +1,53 @@
+# Optimistic top-ups (LIP-44, DSM v6)
+
+From DSM `version() == 6` a top-up goes through `DSM.topUpBufferedEther(moduleId, keyIndices, operatorIds,
+topUpLimits)` instead of `TopUpGateway.topUp`. There are no CL proofs and no pubkeys in calldata: the module
+reads each key from its storage and accepts only keys that already got a seed deposit. A key does not have to
+be active — the top-up can follow the seed deposit after the block distance.
+
+The switch is driven by the on-chain DSM version (`LidoContracts.optimistic_top_up_active()`), never a flag.
+Below v6 the TopUpGateway path is unchanged. LidoLocator loses `topUpGateway()` in the same upgrade, so from
+v6 the gateway is not loaded at all. Contracts are bound at startup, so the bot needs a restart after the vote
+that switches the DSM — as for any DSM address change.
+
+## What changes for the bot
+
+| | TopUpGateway (DSM ≤ 5) | DSM v6 |
+|---|---|---|
+| permission | `TOP_UP_ROLE` on the gateway | `DSM.getTopUpDepositor()` |
+| pause | gateway `isPaused()` | DSM `isDepositsPaused()`, shared with seed deposits |
+| distance | gateway `isBlockDistancePassed()` | `DSM.isMinDepositDistancePassed(moduleId)`, DSM-wide, shared with seed deposits |
+| per-call cap | `maxTopUpPerBlockGwei` | `maxDepositsPerBlock × 32 ETH` of the module |
+| eligible key | active, proven | any deposited key whose seed deposit the CL has seen |
+| amount | computed on-chain from the proof | explicit per-key limit from the bot |
+
+`TopUpPath` keeps its states; `no_role` means neither the bot's key nor the delegation contract is the
+top-up depositor. The delegation contract wraps `topUpBufferedEther` exactly as it wrapped `topUp`.
+
+Every call — even one that moves no ETH — resets the DSM-wide distance, so it delays seed deposits to every
+module. The strategies therefore never send an all-zero call, except to flush a full CSM top-up queue.
+
+## Per-key limit
+
+`src/blockchain/topup/limits.py`: `2,048 ETH − (balance + pending deposits + incoming pending consolidations)`
+on the CL, rounded down to the module's 2 ETH step. The real balance is used, not the effective balance, so
+rewards above the effective balance are not topped up past the cap. CMv2 also lowers the limit to the
+module's own headroom (`2,016 ETH − keyAllocatedBalance`).
+
+Keys are skipped when slashed or exiting, in a pending ConsolidationBus request, or below one step of headroom.
+CSM still sends such keys at the queue head with limit `0` so the module drops them (see the module docstring of
+`optimistic_csm02_strategy.py` for the queue rules).
+
+## Front-run check
+
+LIP-44 requires the bot to check front-running itself, separately from the council daemon, before every call
+(`src/blockchain/topup/frontrun.py`). The daemon reads deposit-contract logs; the bot reads the beacon state, so
+one data path's bug does not hide a front-run in the other:
+
+- a key with a registry entry: its withdrawal credentials must equal `getStakingModuleWithdrawalCredentials`;
+- a key without one: the first entry in `pending_deposits` with a valid BLS signature decides, as in
+  `apply_pending_deposit`. The domain uses the network's `GENESIS_FORK_VERSION` from the CL.
+
+Any front-run key stops top-ups to the whole module and sets `topup_front_run_detected{module_id} = 1` — alert
+on it. A key with no valid deposit on the CL yet is skipped (`front_run_unconfirmed`) and retried next cycle.
+Confirmed keys are cached in memory: the first valid deposit of a key never changes.
