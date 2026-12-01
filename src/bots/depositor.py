@@ -824,8 +824,15 @@ class DepositorBot:
     def _resolve_top_up_depositor_path(self) -> TopUpPath:
         """DSM v6: the one address in `getTopUpDepositor()` may top up, so the path follows it."""
         depositor = cast(DepositSecurityModuleContractV6, self.w3.lido.deposit_security_module).get_top_up_depositor()
-        delegation = self.w3.lido.delegation
+        path = self._top_up_depositor_path(depositor)
+        if path not in (TopUpPath.DIRECT, TopUpPath.DELEGATED):
+            logger.warning(
+                {'msg': 'No identity can call DSM.topUpBufferedEther. Top-ups will revert.', 'reason': path, 'top_up_depositor': depositor}
+            )
+        return path
 
+    def _top_up_depositor_path(self, depositor: str) -> TopUpPath:
+        delegation = self.w3.lido.delegation
         if delegation is not None and depositor == delegation.address:
             if delegation.is_terminated():
                 return TopUpPath.TERMINATED

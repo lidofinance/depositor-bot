@@ -64,6 +64,16 @@ def test_path_follows_the_dsm_top_up_depositor(depositor, delegation, expected):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    ('depositor', 'delegation', 'warned'), [(BOT, None, False), (OTHER, None, True), (DELEGATION, _delegation(terminated=True), True)]
+)
+def test_unusable_path_is_logged(caplog, depositor, delegation, warned):
+    """The metric alone is easy to miss while every top-up reverts in the dry-run."""
+    _make_bot(depositor, delegation)._resolve_topup_path()
+    assert any('No identity can call DSM.topUpBufferedEther' in r.getMessage() for r in caplog.records) is warned
+
+
+@pytest.mark.unit
 def test_path_in_dry_mode(monkeypatch):
     monkeypatch.setattr(variables, 'ACCOUNT', None)
     assert _make_bot(OTHER)._resolve_topup_path() is TopUpPath.DIRECT
