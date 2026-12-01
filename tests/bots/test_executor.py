@@ -8,6 +8,7 @@ from web3.types import BlockData
 from web3_multi_provider import ChainIdMismatchError, NoActiveProviderError
 
 from blockchain.executor import Executor
+from blockchain.web3_extentions.lido_contracts import ContractAddressChangedError
 from metrics import healthcheck_pulse
 from utils.timeout import TimeoutManagerError
 
@@ -212,3 +213,35 @@ def test_cycle_collects_garbage_pinned_by_failover_cycle(remove_metrics, no_auto
         e._wait_for_new_block_and_execute()
 
     assert ref is not None and ref() is None
+
+
+def _executor_on_block(function, ensure_dsm_unchanged) -> Executor:
+    w3 = Mock()
+    w3.eth.get_block = Mock(return_value={'number': 100, 'timestamp': 1000})
+    w3.lido.ensure_dsm_unchanged = ensure_dsm_unchanged
+    return Executor(w3, function, 1, 4)
+
+
+@pytest.mark.unit
+def test_dsm_change_shuts_the_bot_down_before_the_cycle(remove_metrics):
+    """The restart binds the new DSM; acting on the old one would revert, or pause a DSM that guards nothing."""
+    function = Mock(return_value=True)
+    e = _executor_on_block(function, Mock(side_effect=ContractAddressChangedError('0xold -> 0xnew')))
+
+    with patch('blockchain.executor.UNEXPECTED_EXCEPTIONS') as counter, pytest.raises(ContractAddressChangedError):
+        e._wait_for_new_block_and_execute()
+
+    function.assert_not_called()
+    counter.labels.assert_called_once_with('contract_address_changed')
+
+
+@pytest.mark.unit
+def test_failed_dsm_check_does_not_stop_the_cycle(remove_metrics):
+    """An RPC error is not a DSM change: the cycle runs as usual, the error is counted."""
+    function = Mock(return_value=True)
+    e = _executor_on_block(function, Mock(side_effect=ValueError('rpc down')))
+
+    with patch('blockchain.executor.UNEXPECTED_EXCEPTIONS'):
+        assert e._wait_for_new_block_and_execute() is True
+
+    function.assert_called_once()

@@ -4,7 +4,6 @@ from typing import cast
 
 from eth_typing import ChecksumAddress
 from web3 import Web3
-from web3.contract.contract import Contract
 from web3.module import Module
 from web3.types import BlockIdentifier
 
@@ -36,6 +35,10 @@ DSM_CONTRACT_BY_VERSION: dict[int, type[DepositSecurityModuleContract]] = {
 ZERO_ADDRESS = '0x0000000000000000000000000000000000000000'
 
 
+class ContractAddressChangedError(Exception):
+    """A bound contract moved to a new address; the process must restart to bind the new one."""
+
+
 class LidoContracts(Module):
     def __init__(self, w3: Web3):
         super().__init__(w3)
@@ -45,12 +48,18 @@ class LidoContracts(Module):
         self._delegates_cached_at: float = 0.0
         self._load_contracts()
 
-    def has_contract_address_changed(self) -> bool:
-        """If contracts changed all cache related to contracts should be cleared"""
-        addresses = [contract.address for contract in self.__dict__.values() if isinstance(contract, Contract)]
-        self._load_contracts()
-        new_addresses = [contract.address for contract in self.__dict__.values() if isinstance(contract, Contract)]
-        return addresses != new_addresses
+    def ensure_dsm_unchanged(self) -> None:
+        """Raise `ContractAddressChangedError` when LidoLocator lists another DSM than the one bound at startup.
+
+        A DSM upgrade deploys a new contract and switches the locator to it. Every bot would keep acting on
+        the old one: deposits and top-ups revert, and the pauser would pause a DSM that no longer guards
+        anything. Rebinding in place would also have to reset every cache built on the old contracts, so the
+        bot exits instead and the restart binds the new DSM.
+        """
+        current = self.lido_locator.deposit_security_module()
+        bound = self.deposit_security_module.address
+        if current != bound:
+            raise ContractAddressChangedError(f'DepositSecurityModule changed in LidoLocator: {bound} -> {current}')
 
     def _load_contracts(self):
         self.deposit_contract: DepositContract = cast(

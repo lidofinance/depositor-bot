@@ -54,8 +54,10 @@ Unvetting is the proces of decreasing approved depositable signing keys.
 Next cases requires bot restart:
 - Contract update
 - New staking module added or removed
-- DSM contract update
 - New guardian added or removed
+
+A DSM contract update needs no manual restart: the bot exits on its next cycle once LidoLocator lists the new DSM,
+and the container restart policy starts it again with the new contract.
 
 ## Variables
 
