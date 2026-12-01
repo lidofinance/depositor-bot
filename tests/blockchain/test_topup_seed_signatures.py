@@ -61,6 +61,30 @@ def test_keys_api_pubkey_differs_from_the_module_storage():
 
 
 @pytest.mark.unit
+def test_cached_key_replaced_after_a_reorg_is_read_again():
+    """A reorg can drop the seed of key 1, and the operator can put key 2 at the same index."""
+    stored = {(0, 0): 1}
+    module = _module(stored)
+    reader = SeedSignatures()
+    assert reader.read(module, 4, [_key(1, 0)]) == {_pk(1): _sig(1)}
+
+    stored[(0, 0)] = 2
+    assert reader.read(module, 4, [_key(2, 0)]) == {_pk(2): _sig(2)}
+    assert reader.read(module, 4, [_key(2, 0)]) == {_pk(2): _sig(2)}
+    assert module.get_signing_keys_with_signatures.call_count == 2
+
+
+@pytest.mark.unit
+def test_mismatch_read_once_per_cycle():
+    module = _module({(0, 0): 9})
+    reader = SeedSignatures()
+    assert reader.read(module, 4, [_key(1, 0)]) is None
+    assert module.get_signing_keys_with_signatures.call_count == 1
+    assert reader.read(module, 4, [_key(1, 0)]) is None
+    assert module.get_signing_keys_with_signatures.call_count == 2
+
+
+@pytest.mark.unit
 def test_only_keys_without_a_registry_entry_need_the_seed_signature():
     def state(n: int, in_registry: bool) -> KeyState:
         return KeyState(_pk(n), 1 if in_registry else None, 0, None, False, FAR_FUTURE_EPOCH, (), 0)

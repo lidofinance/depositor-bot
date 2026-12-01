@@ -2,7 +2,9 @@
 
 The module sent this signature with the seed deposit, so it is what the CL verified. The Keys API copy is
 what the guardians check, so the bot reads the module's own: the check stays independent of that data path.
-A deposited key cannot be removed or changed, so each key is read once per process.
+A deposited key cannot be removed or changed, so each key is read once per process. Until finality a reorg can drop
+the seed and let the operator put another key at that index, so a cached record that differs from the Keys API is
+read again before the module is stopped.
 """
 
 import logging
@@ -35,7 +37,12 @@ class SeedSignatures:
 
     def read(self, module: BaseModuleContract, module_id: int, keys: list[LidoKey]) -> dict[bytes, bytes] | None:
         """Stored signature by pubkey, or None when the module stores a different pubkey than the Keys API reports."""
-        self._load_missing(module, keys)
+        loaded = self._load_missing(module, keys)
+        stale = [k for k in keys if (module.address, k.operatorIndex, k.index) not in loaded and not self._matches(module, k)]
+        if stale:
+            for k in stale:
+                del self._stored[(module.address, k.operatorIndex, k.index)]
+            self._load_missing(module, stale)
 
         signatures: dict[bytes, bytes] = {}
         mismatched: list[LidoKey] = []
@@ -58,7 +65,12 @@ class SeedSignatures:
             return None
         return signatures
 
-    def _load_missing(self, module: BaseModuleContract, keys: list[LidoKey]) -> None:
+    def _matches(self, module: BaseModuleContract, k: LidoKey) -> bool:
+        return self._stored[(module.address, k.operatorIndex, k.index)][0] == bytes.fromhex(k.key[2:])
+
+    def _load_missing(self, module: BaseModuleContract, keys: list[LidoKey]) -> set[tuple[str, int, int]]:
+        """Read keys not in the cache; return their cache keys."""
+        loaded: set[tuple[str, int, int]] = set()
         by_operator: dict[int, list[int]] = {}
         for k in keys:
             if (module.address, k.operatorIndex, k.index) not in self._stored:
@@ -75,3 +87,5 @@ class SeedSignatures:
                     pubkeys[i * PUBKEY_LENGTH : (i + 1) * PUBKEY_LENGTH],
                     signatures[i * SIGNATURE_LENGTH : (i + 1) * SIGNATURE_LENGTH],
                 )
+                loaded.add((module.address, operator_id, index))
+        return loaded
