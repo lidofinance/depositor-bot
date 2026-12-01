@@ -27,7 +27,9 @@ green while nothing is deposited.
 top-up depositor. The delegation contract wraps `topUpBufferedEther` exactly as it wrapped `topUp`.
 
 Every call — even one that moves no ETH — resets the DSM-wide distance, so it delays seed deposits to every
-module. The strategies therefore never send an all-zero call, except to flush a full CSM top-up queue.
+module. The strategies therefore never send an all-zero call, except to flush a full CSM top-up queue. Planning
+reads the Keys API and the beacon state, so right before sending the bot reads the module's budget again and skips
+the call if it shrank below the planned amount: the module would pay less, down to nothing, without reverting.
 
 ## Per-key limit
 

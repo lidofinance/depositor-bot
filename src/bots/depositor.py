@@ -699,9 +699,33 @@ class DepositorBot:
         if request is None:
             return PhaseOutcome.SKIPPED
 
+        # Planning reads the Keys API and the beacon state, which takes long. If the buffer shrank meanwhile, the
+        # module pays less than planned without reverting — down to nothing — while the call still resets the
+        # DSM-wide distance. Plan again next cycle instead. A flush-only call (planned 0) needs no budget.
+        planned = min(sum(request.limits), capped_allocation)
+        if planned > 0:
+            budget = self._top_up_budget(module_id, cap_wei)
+            if budget < planned:
+                logger.info(
+                    {
+                        'msg': 'Top-up budget shrank while planning, skip the call.',
+                        'module_id': module_id,
+                        'planned_wei': planned,
+                        'budget_wei': int(budget),
+                    }
+                )
+                return PhaseOutcome.SKIPPED
+
         dsm = cast(DepositSecurityModuleContractV6, self.w3.lido.deposit_security_module)
         tx = dsm.top_up_buffered_ether(module_id, request.key_indices, request.operator_ids, request.limits)
         return self._send_top_up(module_id, tx)
+
+    def _top_up_budget(self, module_id: int, cap_wei: int) -> Wei:
+        """What StakingRouter.topUp would fund the module with now (the same allocation and per-call cap)."""
+        sr = cast(StakingRouterContractV4, self.w3.lido.staking_router)
+        depositable = self.w3.lido.lido.get_depositable_ether()
+        _total, allocated, _new = sr.get_deposit_allocations(depositable, is_top_up=True)
+        return Wei(min(allocated[sr.get_staking_module_ids().index(module_id)], cap_wei))
 
     def _send_top_up(self, module_id: int, tx: ContractFunction) -> PhaseOutcome:
         # When the permission sits on the delegation contract rather than on the bot's key, wrapping must

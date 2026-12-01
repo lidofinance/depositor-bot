@@ -127,10 +127,18 @@ def test_select_strategy_follows_dsm_version():
     assert isinstance(bot._select_topup_strategy(MODULE_TYPE_CSM), CSM02OptimisticTopUpStrategy)
 
 
-def _optimistic_call(bot: DepositorBot, allocation: int, max_deposits_per_block: int):
-    bot.w3.lido.staking_router.get_staking_module_max_deposits_per_block.return_value = max_deposits_per_block
+def _optimistic_call(
+    bot: DepositorBot, allocation: int, max_deposits_per_block: int, budget_at_send: int | None = None, limits=(4 * ETH, 0)
+):
+    sr = bot.w3.lido.staking_router
+    sr.get_staking_module_max_deposits_per_block.return_value = max_deposits_per_block
+    # the budget re-read right before sending: module 5 is the second module
+    sr.get_staking_module_ids.return_value = [1, 5]
+    sr.get_deposit_allocations.return_value = (0, [0, allocation if budget_at_send is None else budget_at_send], [0, 0])
     strategy = Mock()
-    strategy.get_topup_request.return_value = TopUpRequest([TopUpKey(7, 3, b'\x01' * 48, 4 * ETH), TopUpKey(9, 4, b'\x02' * 48, 0)])
+    strategy.get_topup_request.return_value = TopUpRequest(
+        [TopUpKey(7, 3, b'\x01' * 48, limits[0]), TopUpKey(9, 4, b'\x02' * 48, limits[1])]
+    )
     bot.w3.transaction.check.return_value = True
     bot.w3.transaction.send.return_value = True
     outcome = bot._optimistic_top_up(strategy, 5, '0xm', Wei(allocation), Mock())
@@ -160,3 +168,34 @@ def test_optimistic_top_up_is_wrapped_before_the_dry_run_on_the_delegated_path()
 
     delegation.wrap.assert_called_once_with(bot.w3.lido.deposit_security_module.top_up_buffered_ether.return_value)
     bot.w3.transaction.check.assert_called_once_with(delegation.wrap.return_value)
+
+
+@pytest.mark.unit
+def test_optimistic_top_up_skips_when_the_budget_shrank_while_planning():
+    """The module would pay less without reverting, and the call would still take the DSM-wide slot."""
+    bot = _make_bot()
+    outcome, _strategy = _optimistic_call(bot, allocation=10 * ETH, max_deposits_per_block=1, budget_at_send=2 * ETH)
+
+    assert outcome is PhaseOutcome.SKIPPED
+    bot.w3.lido.deposit_security_module.top_up_buffered_ether.assert_not_called()
+    bot.w3.transaction.send.assert_not_called()
+
+
+@pytest.mark.unit
+def test_optimistic_top_up_budget_at_send_is_capped_per_call():
+    """Budget above the per-call cap still covers a plan within the cap."""
+    bot = _make_bot()
+    outcome, _strategy = _optimistic_call(
+        bot, allocation=1000 * ETH, max_deposits_per_block=1, budget_at_send=40 * ETH, limits=(32 * ETH, 0)
+    )
+    assert outcome is PhaseOutcome.SENT
+
+
+@pytest.mark.unit
+def test_flush_only_call_needs_no_budget():
+    """A full CSM queue is flushed with zero limits: nothing to fund, so a zero budget is fine."""
+    bot = _make_bot()
+    outcome, _strategy = _optimistic_call(bot, allocation=0, max_deposits_per_block=1, limits=(0, 0))
+
+    assert outcome is PhaseOutcome.SENT
+    bot.w3.lido.staking_router.get_deposit_allocations.assert_not_called()
