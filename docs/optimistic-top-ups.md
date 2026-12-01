@@ -45,6 +45,10 @@ CSM still sends such keys at the queue head with limit `0` so the module drops t
 target limit (`getNodeOperator`): the module caps it to zero anyway, the bot does the same so the budget goes to the
 next keys. CMv2 needs no such step, since its operator allocation already leaves such operators out.
 
+An incoming consolidation counts against the limit, except from a slashed source: the CL drops it then. A source
+can still be slashed later, so CSM stops its walk at a key with incoming consolidation credit instead of taking it
+out of the queue on that credit; anyone can consolidate a validator into a Lido key.
+
 ## Front-run check
 
 LIP-44 requires the bot to check front-running itself, separately from the council daemon, before every call

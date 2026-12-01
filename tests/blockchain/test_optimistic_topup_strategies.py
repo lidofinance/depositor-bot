@@ -1,5 +1,6 @@
 """Optimistic top-up strategies (LIP-44): key selection and limits, chain reads mocked."""
 
+from dataclasses import replace
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
@@ -92,6 +93,14 @@ def _walk(
 def test_csm_tops_up_a_key_still_in_the_deposit_queue():
     """The point of LIP-44: no activation needed."""
     assert _walk([_state(_pk(1), pending_eth=32)], allocation_eth=3000) == [(0, 2016)]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('incoming_eth', [2016, 1000], ids=['would flush', 'would cut the limit'])
+def test_csm_stops_at_a_key_with_an_incoming_consolidation(incoming_eth):
+    """The consolidation can still be cancelled (slashed source): leaving the queue on its credit would be final."""
+    waiting = replace(_state(_pk(1), 32), incoming_consolidations=incoming_eth * GWEI)
+    assert _walk([waiting, _state(_pk(2), 32)], allocation_eth=4000) == []
 
 
 @pytest.mark.unit

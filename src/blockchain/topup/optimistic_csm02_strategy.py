@@ -10,7 +10,9 @@ key's own headroom), and a key leaves the queue when its allocation equals the c
   must not be planned for amounts the module caps away;
 - a fundable key goes in with its full limit; if the budget covers only part of it, the module keeps it
   at the head, so it must be the last key of the call (anything after it reverts);
-- the walk stops at the first key the bot cannot evaluate, since a later key cannot skip it.
+- the walk stops at the first key the bot cannot evaluate, since a later key cannot skip it. A key with an
+  incoming consolidation is one of them: the CL cancels the consolidation if its source is slashed, while a
+  limit lowered by that credit would take the key out of the queue for good.
 
 Every call takes the DSM-wide deposit slot, so flush keys ride along with funded ones. A call that only
 flushes is sent just when the queue is full: that is when the queue blocks the module's seed deposits.
@@ -156,6 +158,16 @@ def walk_queue(
             break
 
         flush = state.slashed or state.is_exiting or lido_key.operatorIndex in target_limit_reached
+        if not flush and state.incoming_consolidations:
+            logger.info(
+                {
+                    'msg': 'CSM top-up: queued key waits for an incoming consolidation, stop at it.',
+                    'module_id': module_id,
+                    'pubkey': pubkey_hex,
+                    'incoming_consolidations_gwei': state.incoming_consolidations,
+                }
+            )
+            break
         limit = 0 if flush else min(cl_limit_wei(state), module_limits[pubkey_hex])
         if limit < TOP_UP_STEP_WEI:
             result.append(TopUpKey(lido_key.index, lido_key.operatorIndex, pubkey, 0))

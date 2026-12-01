@@ -101,7 +101,8 @@ def extract_key_states(raw: BeaconStateData, pubkeys: set[bytes]) -> dict[bytes,
 def _incoming_consolidations(state, target_indices: set[int]) -> dict[int, int]:
     """Gwei each target receives from pending consolidations.
 
-    The CL moves `min(balance, effective_balance)` of the source (`process_pending_consolidations`).
+    The CL moves `min(balance, effective_balance)` of the source (`process_pending_consolidations`), and
+    nothing from a slashed source.
     """
     result: dict[int, int] = {}
     for pc in state.pending_consolidations:
@@ -109,6 +110,8 @@ def _incoming_consolidations(state, target_indices: set[int]) -> dict[int, int]:
         if target not in target_indices:
             continue
         source = int(pc.source_index)
+        if state.validators[source].slashed:
+            continue
         amount = min(int(state.balances[source]), int(state.validators[source].effective_balance))
         result[target] = result.get(target, 0) + amount
     return result

@@ -78,3 +78,15 @@ def test_extract_key_states():
     # queue order is kept: the front-run check needs the first valid deposit
     assert [d.signature for d in pending.pending_deposits] == [b'\x01' * 96, b'\x02' * 96]
     assert pending.pending_deposits_gwei == 36 * 10**9
+
+
+@pytest.mark.unit
+def test_slashed_consolidation_source_moves_nothing():
+    """The CL drops a pending consolidation whose source is slashed (`process_pending_consolidations`)."""
+    state = SimpleNamespace(
+        validators=[_validator(PK_ACTIVE, 32 * 10**9), _validator(PK_OTHER, 2048 * 10**9, slashed=True)],
+        balances=[32 * 10**9, 2048 * 10**9],
+        pending_deposits=[],
+        pending_consolidations=[SimpleNamespace(source_index=1, target_index=0)],
+    )
+    assert extract_key_states(_raw(state), {PK_ACTIVE})[PK_ACTIVE].incoming_consolidations == 0
