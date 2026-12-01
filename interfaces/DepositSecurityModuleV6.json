@@ -1,5 +1,36 @@
 [
   {
+    "type": "constructor",
+    "inputs": [
+      {
+        "name": "_depositContract",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "_stakingRouter",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "_pauseIntentValidityPeriodBlocks",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "_maxOperatorsPerUnvetting",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "_topUpDepositor",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
     "type": "function",
     "name": "ATTEST_MESSAGE_PREFIX",
     "inputs": [],
@@ -262,6 +293,19 @@
   },
   {
     "type": "function",
+    "name": "getTopUpDepositor",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "isDepositsPaused",
     "inputs": [],
     "outputs": [
@@ -406,6 +450,47 @@
         "name": "newValue",
         "type": "uint256",
         "internalType": "uint256"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "setTopUpDepositor",
+    "inputs": [
+      {
+        "name": "newValue",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "topUpBufferedEther",
+    "inputs": [
+      {
+        "name": "stakingModuleId",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "keyIndices",
+        "type": "uint256[]",
+        "internalType": "uint256[]"
+      },
+      {
+        "name": "operatorIds",
+        "type": "uint256[]",
+        "internalType": "uint256[]"
+      },
+      {
+        "name": "topUpLimits",
+        "type": "uint256[]",
+        "internalType": "uint256[]"
       }
     ],
     "outputs": [],
@@ -584,6 +669,19 @@
     "anonymous": false
   },
   {
+    "type": "event",
+    "name": "TopUpDepositorChanged",
+    "inputs": [
+      {
+        "name": "newValue",
+        "type": "address",
+        "indexed": false,
+        "internalType": "address"
+      }
+    ],
+    "anonymous": false
+  },
+  {
     "type": "error",
     "name": "DepositNoQuorum",
     "inputs": []
@@ -663,6 +761,17 @@
   },
   {
     "type": "error",
+    "name": "NotTopUpDepositor",
+    "inputs": [
+      {
+        "name": "caller",
+        "type": "address",
+        "internalType": "address"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "PauseIntentExpired",
     "inputs": []
   },
@@ -700,115 +809,6 @@
         "name": "parameter",
         "type": "string",
         "internalType": "string"
-      }
-    ]
-  },
-  {
-    "type": "constructor",
-    "stateMutability": "nonpayable",
-    "inputs": [
-      {
-        "name": "_depositContract",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "_stakingRouter",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "_pauseIntentValidityPeriodBlocks",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "_maxOperatorsPerUnvetting",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "_topUpDepositor",
-        "type": "address",
-        "internalType": "address"
-      }
-    ]
-  },
-  {
-    "type": "function",
-    "name": "getTopUpDepositor",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "",
-        "type": "address",
-        "internalType": "address"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "setTopUpDepositor",
-    "inputs": [
-      {
-        "name": "newValue",
-        "type": "address",
-        "internalType": "address"
-      }
-    ],
-    "outputs": [],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
-    "name": "topUpBufferedEther",
-    "inputs": [
-      {
-        "name": "stakingModuleId",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "keyIndices",
-        "type": "uint256[]",
-        "internalType": "uint256[]"
-      },
-      {
-        "name": "operatorIds",
-        "type": "uint256[]",
-        "internalType": "uint256[]"
-      },
-      {
-        "name": "topUpLimits",
-        "type": "uint256[]",
-        "internalType": "uint256[]"
-      }
-    ],
-    "outputs": [],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "event",
-    "name": "TopUpDepositorChanged",
-    "inputs": [
-      {
-        "name": "newValue",
-        "type": "address",
-        "indexed": false,
-        "internalType": "address"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "error",
-    "name": "NotATopUpDepositor",
-    "inputs": [
-      {
-        "name": "caller",
-        "type": "address",
-        "internalType": "address"
       }
     ]
   }

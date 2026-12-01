@@ -164,7 +164,7 @@ Startup refuses to boot only when a delegation contract *is* configured and no p
 
 Wrapping happens **before** `transaction.check()`/gas estimation, so the dry-run simulates what actually gets mined; simulating the unwrapped call would revert with `AccessControlUnauthorizedAccount`.
 
-From DSM v6 the permissioned call is `DSM.topUpBufferedEther` and the permission is one address, `DSM.getTopUpDepositor()`, set by the DSM owner (no role, no second depositor). `_resolve_top_up_depositor_path()` maps it to the same states: `delegated` when it is the delegation contract and the bot's key is its delegate, `direct` when it is the bot's key. The wrapper then targets the DSM, and the unwrapped call reverts with `NotATopUpDepositor`.
+From DSM v6 the permissioned call is `DSM.topUpBufferedEther` and the permission is one address, `DSM.getTopUpDepositor()`, set by the DSM owner (no role, no second depositor). `_resolve_top_up_depositor_path()` maps it to the same states: `delegated` when it is the delegation contract and the bot's key is its delegate, `direct` when it is the bot's key. The wrapper then targets the DSM, and the unwrapped call reverts with `NotTopUpDepositor`.
 
 Deposits, pause and unvet are deliberately **not** wrapped. DSM v5 authorises `depositBufferedEther` purely from the guardian signatures in calldata — it never reads `msg.sender` — so wrapping would only add gas and couple deposits to delegate state. `pauseDeposits`/`unvetSigningKeys` do have a `msg.sender`-is-guardian branch, but the bot always holds a signed council message, so the signature path is always open to it and making its hot key a guardian delegate would let that key pause deposits with no quorum.
 

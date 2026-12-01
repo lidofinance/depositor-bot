@@ -730,7 +730,7 @@ class DepositorBot:
     def _send_top_up(self, module_id: int, tx: ContractFunction) -> PhaseOutcome:
         # When the permission sits on the delegation contract rather than on the bot's key, wrapping must
         # happen before check()/send() so the dry-run and the gas estimate cover the delegated call —
-        # the unwrapped one would revert (AccessControlUnauthorizedAccount / NotATopUpDepositor).
+        # the unwrapped one would revert (AccessControlUnauthorizedAccount / NotTopUpDepositor).
         delegation = self.w3.lido.delegation
         if delegation is not None and self._topup_path is TopUpPath.DELEGATED:
             tx = delegation.wrap(tx)
