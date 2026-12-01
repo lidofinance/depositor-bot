@@ -102,6 +102,29 @@ class StakingRouterContractV4(ContractInterface):
         )
         return response
 
+    def get_staking_module_max_deposits_per_block(self, staking_module_id: int, block_identifier: BlockIdentifier = 'latest') -> int:
+        response = self.functions.getStakingModuleMaxDepositsPerBlock(staking_module_id).call(block_identifier=block_identifier)
+        logger.info(
+            {
+                'msg': f'Call `getStakingModuleMaxDepositsPerBlock({staking_module_id})`.',
+                'value': response,
+                'block_identifier': repr(block_identifier),
+            }
+        )
+        return response
+
+    def get_staking_module_withdrawal_credentials(self, staking_module_id: int, block_identifier: BlockIdentifier = 'latest') -> bytes:
+        """Withdrawal credentials the router deposits with for this module (type prefix included)."""
+        response = self.functions.getStakingModuleWithdrawalCredentials(staking_module_id).call(block_identifier=block_identifier)
+        logger.info(
+            {
+                'msg': f'Call `getStakingModuleWithdrawalCredentials({staking_module_id})`.',
+                'value': response.hex(),
+                'block_identifier': repr(block_identifier),
+            }
+        )
+        return bytes(response)
+
     def get_all_staking_module_digests(self, block_identifier: BlockIdentifier = 'latest') -> list[StakingModuleInfo]:
         """V4 state tuple includes wc_type at index 13."""
         response = self.functions.getAllStakingModuleDigests().call(block_identifier=block_identifier)

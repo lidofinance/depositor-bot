@@ -8,6 +8,7 @@ from enum import StrEnum
 from typing import Literal, NamedTuple, cast
 
 from schema import Or, Schema
+from web3.contract.contract import ContractFunction
 from web3.types import BlockData, Wei
 
 import variables
@@ -15,6 +16,7 @@ from blockchain.beacon_state.state import BeaconStateData, load_raw_beacon_state
 from blockchain.consolidation.indexer import ConsolidationIndexer
 from blockchain.consolidation.store import InMemoryPendingStore
 from blockchain.contracts.consolidation_bus import ConsolidationBusContract
+from blockchain.contracts.deposit_security_module import DepositSecurityModuleContractV6
 from blockchain.contracts.staking_router import (
     MODULE_TYPE_CMV2,
     MODULE_TYPE_CSM,
@@ -33,7 +35,11 @@ from blockchain.deposit_strategy.strategy import DepositStrategy
 from blockchain.executor import Executor
 from blockchain.topup.cmv2_strategy import CMv2TopUpStrategy
 from blockchain.topup.csm02_strategy import CSM02TopUpStrategy
-from blockchain.topup.strategy import TopUpStrategy
+from blockchain.topup.frontrun import FrontRunChecker
+from blockchain.topup.optimistic_cmv2_strategy import CMv2OptimisticTopUpStrategy
+from blockchain.topup.optimistic_csm02_strategy import CSM02OptimisticTopUpStrategy
+from blockchain.topup.seed_signatures import SeedSignatures
+from blockchain.topup.strategy import OptimisticTopUpStrategy, TopUpStrategy
 from blockchain.typings import Web3
 from blockchain.web3_extentions.lido_contracts import ZERO_ADDRESS
 from metrics import healthcheck_pulse
@@ -95,8 +101,15 @@ class ModuleCandidate(NamedTuple):
     allocation: Wei
 
 
+# StakingRouter caps one top-up call at `maxDepositsPerBlock` seed deposits' worth (LIP-44).
+SEED_DEPOSIT_WEI = 32 * 10**18
+
+
 class TopUpPath(StrEnum):
-    """How `TopUpGateway.topUp` is executed, resolved from on-chain role assignment each cycle.
+    """How a top-up is executed, resolved from on-chain permissions each cycle.
+
+    Below DSM v6 the permission is `TOP_UP_ROLE` on TopUpGateway; from DSM v6 (LIP-44) it is being
+    `DSM.getTopUpDepositor()`. `NO_ROLE` then means neither identity is the top-up depositor.
 
     Derived from chain state rather than from configuration alone, so moving `TOP_UP_ROLE` from the
     bot's key onto a delegation contract (or back) needs no restart timed to the `grantRole` /
@@ -189,6 +202,10 @@ class DepositorBot:
         self._gas_price_calculator = gas_price_calculator
         self._cmv2_topup_strategy = CMv2TopUpStrategy(w3, gas_price_calculator)
         self._csm02_topup_strategy = CSM02TopUpStrategy(w3, gas_price_calculator)
+        front_run = FrontRunChecker(cl.get_genesis_fork_version)
+        seed_signatures = SeedSignatures()
+        self._cmv2_optimistic_strategy = CMv2OptimisticTopUpStrategy(w3, gas_price_calculator, front_run, seed_signatures)
+        self._csm02_optimistic_strategy = CSM02OptimisticTopUpStrategy(w3, gas_price_calculator, front_run, seed_signatures)
         self._keys_api = keys_api
         self._cl = cl
         self._consolidation_indexer = self._build_consolidation_indexer()
@@ -259,7 +276,13 @@ class DepositorBot:
         # Not a gate — an unusable path still lets the tx be built and fail loudly on the dry-run,
         # which says more than skipping early.
         top_up_enabled = False
-        if variables.ENABLE_TOP_UP:
+        if variables.ENABLE_TOP_UP and self.w3.lido.optimistic_top_up_active():
+            # LIP-44: top-ups share the DSM pause with seed deposits; there is no gateway to read.
+            TOPUP_GATEWAY_PAUSED.set(0)
+            self._topup_path = self._resolve_topup_path()
+            TOPUP_EXECUTION_PATH.state(self._topup_path)
+            top_up_enabled = not deposits_paused
+        elif variables.ENABLE_TOP_UP:
             _tg_paused = self.w3.lido.topup_gateway.is_paused()
             TOPUP_GATEWAY_PAUSED.set(int(_tg_paused))
             self._topup_path = self._resolve_topup_path()
@@ -285,7 +308,7 @@ class DepositorBot:
             return False
 
         if deposits_paused:
-            logger.info({'msg': 'Deposits are paused in DSM contract — only top-ups this iteration.'})
+            logger.info({'msg': 'Deposits are paused in DSM contract.', 'top_ups': 'enabled' if top_up_enabled else 'disabled'})
 
         # Compute seed allocation once; both phases use it for module ordering.
         sr_v4 = cast(StakingRouterContractV4, self.w3.lido.staking_router)
@@ -405,7 +428,12 @@ class DepositorBot:
     def _try_top_up(self, candidate: ModuleCandidate, phase: Phase, ensure_beacon_state: Callable[[], BeaconStateData]) -> PhaseOutcome:
         """One top-up attempt on a 0x02 module (no quorum needed). SKIPPED → caller tries the next candidate."""
         module_id = candidate.module_id
-        if not self.w3.lido.topup_gateway.is_block_distance_passed():
+        if self.w3.lido.optimistic_top_up_active():
+            # LIP-44: the same DSM-wide distance as a seed deposit; every top-up call resets it too.
+            distance_passed = self.w3.lido.deposit_security_module.is_min_deposit_distance_passed(module_id)
+        else:
+            distance_passed = self.w3.lido.topup_gateway.is_block_distance_passed()
+        if not distance_passed:
             logger.info({'msg': f'Phase {phase}: top-up block distance not passed — wait next iteration.', 'module_id': module_id})
             outcome = PhaseOutcome.WAIT_DISTANCE
         else:
@@ -589,6 +617,10 @@ class DepositorBot:
             logger.info({'msg': 'Gas price too high for top-up.', 'module_id': module_id})
             return PhaseOutcome.SKIPPED
 
+        if isinstance(strategy, OptimisticTopUpStrategy):
+            return self._optimistic_top_up(strategy, module_id, module_address, module_allocation, ensure_beacon_state)
+
+        strategy = cast(TopUpStrategy, strategy)
         max_validators = min(
             variables.MAX_VALIDATORS_PER_TOP_UP,
             self.w3.lido.topup_gateway.get_max_validators_per_top_up(),
@@ -627,10 +659,91 @@ class DepositorBot:
             logger.info({'msg': 'No top-up candidates.', 'module_id': module_id})
             return PhaseOutcome.SKIPPED
 
-        tx = self.w3.lido.topup_gateway.top_up(module_id, proof_data)
-        # When TOP_UP_ROLE sits on the delegation contract rather than on the bot's key, wrapping must
+        return self._send_top_up(module_id, self.w3.lido.topup_gateway.top_up(module_id, proof_data))
+
+    def _optimistic_top_up(
+        self,
+        strategy: OptimisticTopUpStrategy,
+        module_id: int,
+        module_address: str,
+        module_allocation: Wei,
+        ensure_beacon_state: Callable[[], BeaconStateData],
+    ) -> PhaseOutcome:
+        """LIP-44: `DSM.topUpBufferedEther` with explicit per-key limits, no proofs."""
+        # StakingRouter funds a top-up call with at most `maxDepositsPerBlock × 32 ETH` of the module,
+        # and getDepositAllocations does not apply this cap. Plan within it, or the CSM queue reverts on
+        # a key that ends up partial before the last one.
+        sr = cast(StakingRouterContractV4, self.w3.lido.staking_router)
+        cap_wei = sr.get_staking_module_max_deposits_per_block(module_id) * SEED_DEPOSIT_WEI
+        capped_allocation = Wei(min(module_allocation, cap_wei))
+        logger.info(
+            {
+                'msg': 'Top-up: collecting keys.',
+                'module_id': module_id,
+                'module_allocation': int(capped_allocation),
+                'raw_allocation': int(module_allocation),
+                'max_top_up_per_call_wei': int(cap_wei),
+                'max_validators': variables.MAX_VALIDATORS_PER_TOP_UP,
+            }
+        )
+
+        request = strategy.get_topup_request(
+            self._keys_api,
+            ensure_beacon_state,
+            module_id,
+            module_address,
+            capped_allocation,
+            variables.MAX_VALIDATORS_PER_TOP_UP,
+            cast(ConsolidationIndexer, self._consolidation_indexer),
+        )
+        if request is None:
+            return PhaseOutcome.SKIPPED
+
+        # Planning reads the Keys API and the beacon state, which takes long. If the buffer shrank meanwhile, the
+        # module pays less than planned without reverting — down to nothing — while the call still resets the
+        # DSM-wide distance. Plan again next cycle instead. A flush-only call (planned 0) needs no budget.
+        planned = min(sum(request.limits), capped_allocation)
+        if planned > 0:
+            budget = self._top_up_budget(module_id, cap_wei)
+            if budget < planned:
+                logger.info(
+                    {
+                        'msg': 'Top-up budget shrank while planning, skip the call.',
+                        'module_id': module_id,
+                        'planned_wei': planned,
+                        'budget_wei': int(budget),
+                    }
+                )
+                return PhaseOutcome.SKIPPED
+
+        # The limits count the pending deposits of the planning state. If a reorg dropped its execution block, a counted
+        # top-up may be gone, and CSM takes a limit lowered by it as complete and drops the key from its queue.
+        anchor = ensure_beacon_state()
+        if self.w3.eth.get_block(anchor.execution_block_number)['hash'] != anchor.execution_block_hash:
+            logger.info(
+                {
+                    'msg': 'Top-up planning block was reorged out, skip the call.',
+                    'module_id': module_id,
+                    'block_number': anchor.execution_block_number,
+                }
+            )
+            return PhaseOutcome.SKIPPED
+
+        dsm = cast(DepositSecurityModuleContractV6, self.w3.lido.deposit_security_module)
+        tx = dsm.top_up_buffered_ether(module_id, request.key_indices, request.operator_ids, request.limits)
+        return self._send_top_up(module_id, tx)
+
+    def _top_up_budget(self, module_id: int, cap_wei: int) -> Wei:
+        """What StakingRouter.topUp would fund the module with now (the same allocation and per-call cap)."""
+        sr = cast(StakingRouterContractV4, self.w3.lido.staking_router)
+        depositable = self.w3.lido.lido.get_depositable_ether()
+        _total, allocated, _new = sr.get_deposit_allocations(depositable, is_top_up=True)
+        return Wei(min(allocated[sr.get_staking_module_ids().index(module_id)], cap_wei))
+
+    def _send_top_up(self, module_id: int, tx: ContractFunction) -> PhaseOutcome:
+        # When the permission sits on the delegation contract rather than on the bot's key, wrapping must
         # happen before check()/send() so the dry-run and the gas estimate cover the delegated call —
-        # the unwrapped one would revert with AccessControlUnauthorizedAccount.
+        # the unwrapped one would revert (AccessControlUnauthorizedAccount / NotTopUpDepositor).
         delegation = self.w3.lido.delegation
         if delegation is not None and self._topup_path is TopUpPath.DELEGATED:
             tx = delegation.wrap(tx)
@@ -639,11 +752,12 @@ class DepositorBot:
         logger.info({'msg': f'Top-up tx result: {success}.', 'module_id': module_id})
         return PhaseOutcome.SENT if success else PhaseOutcome.TX_FAILED
 
-    def _select_topup_strategy(self, module_type: bytes) -> TopUpStrategy | None:
+    def _select_topup_strategy(self, module_type: bytes) -> TopUpStrategy | OptimisticTopUpStrategy | None:
+        optimistic = self.w3.lido.optimistic_top_up_active()
         if module_type == MODULE_TYPE_CMV2:
-            return self._cmv2_topup_strategy
+            return self._cmv2_optimistic_strategy if optimistic else self._cmv2_topup_strategy
         if module_type == MODULE_TYPE_CSM:
-            return self._csm02_topup_strategy
+            return self._csm02_optimistic_strategy if optimistic else self._csm02_topup_strategy
         return None
 
     def _build_consolidation_indexer(self) -> ConsolidationIndexer | None:
@@ -692,6 +806,9 @@ class DepositorBot:
         In dry mode (no account) there is no key to compare against and nothing gets sent, so the
         identity checks are skipped rather than failing the bot.
         """
+        if self.w3.lido.optimistic_top_up_active():
+            return self._resolve_top_up_depositor_path()
+
         gateway = self.w3.lido.topup_gateway
         role = gateway.top_up_role()
         delegation = self.w3.lido.delegation
@@ -717,6 +834,29 @@ class DepositorBot:
 
         return blocked or TopUpPath.NO_ROLE
 
+    def _resolve_top_up_depositor_path(self) -> TopUpPath:
+        """DSM v6: the one address in `getTopUpDepositor()` may top up, so the path follows it."""
+        depositor = cast(DepositSecurityModuleContractV6, self.w3.lido.deposit_security_module).get_top_up_depositor()
+        path = self._top_up_depositor_path(depositor)
+        if path not in (TopUpPath.DIRECT, TopUpPath.DELEGATED):
+            logger.warning(
+                {'msg': 'No identity can call DSM.topUpBufferedEther. Top-ups will revert.', 'reason': path, 'top_up_depositor': depositor}
+            )
+        return path
+
+    def _top_up_depositor_path(self, depositor: str) -> TopUpPath:
+        delegation = self.w3.lido.delegation
+        if delegation is not None and depositor == delegation.address:
+            if delegation.is_terminated():
+                return TopUpPath.TERMINATED
+            if variables.ACCOUNT is None or delegation.get_delegate() == variables.ACCOUNT.address:
+                return TopUpPath.DELEGATED
+            return TopUpPath.NOT_DELEGATE
+
+        if variables.ACCOUNT is None or depositor == variables.ACCOUNT.address:
+            return TopUpPath.DIRECT
+        return TopUpPath.NO_ROLE
+
     def _validate_topup_delegation(self) -> None:
         """Refuse to start when a delegation contract is configured but no path can execute a top-up.
 
@@ -738,9 +878,10 @@ class DepositorBot:
             return
 
         account = variables.ACCOUNT.address if variables.ACCOUNT else 'not configured'
+        permission = 'DSM top-up depositor' if self.w3.lido.optimistic_top_up_active() else 'TOP_UP_ROLE holder'
         message = (
-            f'No usable path for TopUpGateway.topUp: {self._topup_path}. TOP_UP_ROLE must be held either by the '
-            f'bot account ({account}) or by delegation contract {variables.DELEGATION_CONTRACT_ADDRESS}, which '
+            f'No usable top-up path: {self._topup_path}. The {permission} must be either the '
+            f'bot account ({account}) or delegation contract {variables.DELEGATION_CONTRACT_ADDRESS}, which '
             f'must then be un-terminated with that account as its active delegate.'
         )
         if variables.DELEGATION_CONTRACT_ADDRESS is None:

@@ -8,7 +8,7 @@ import variables
 from blockchain.beacon_state.state import BeaconStateData
 from blockchain.consolidation.indexer import ConsolidationIndexer
 from blockchain.deposit_strategy.gas_price_calculator import GasPriceCalculator
-from blockchain.topup.types import TopUpProofData
+from blockchain.topup.types import TopUpProofData, TopUpRequest
 from blockchain.typings import Web3
 from metrics.metrics import TOPUP_GAS_FEE
 from providers.keys_api import KeysAPIClient
@@ -16,7 +16,7 @@ from providers.keys_api import KeysAPIClient
 logger = logging.getLogger(__name__)
 
 
-class TopUpStrategy(abc.ABC):
+class TopUpStrategyBase:
     def __init__(self, w3: Web3, gas_price_calculator: GasPriceCalculator):
         self.w3 = w3
         self._gas_price_calculator = gas_price_calculator
@@ -45,6 +45,10 @@ class TopUpStrategy(abc.ABC):
         )
         return success
 
+
+class TopUpStrategy(TopUpStrategyBase, abc.ABC):
+    """Top-up through TopUpGateway with CL proofs (below DSM v6). Remove once LIP-44 is live."""
+
     @abc.abstractmethod
     def get_topup_candidates(
         self,
@@ -56,4 +60,21 @@ class TopUpStrategy(abc.ABC):
         max_validators: int,
         consolidation_indexer: ConsolidationIndexer,
     ) -> TopUpProofData | None:
+        pass
+
+
+class OptimisticTopUpStrategy(TopUpStrategyBase, abc.ABC):
+    """Top-up through DSM.topUpBufferedEther (LIP-44, DSM v6): keys may be not active yet."""
+
+    @abc.abstractmethod
+    def get_topup_request(
+        self,
+        keys_api: KeysAPIClient,
+        ensure_beacon_state: Callable[[], BeaconStateData],
+        module_id: int,
+        module_address: str,
+        module_allocation: Wei,
+        max_validators: int,
+        consolidation_indexer: ConsolidationIndexer,
+    ) -> TopUpRequest | None:
         pass

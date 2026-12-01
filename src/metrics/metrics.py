@@ -146,7 +146,7 @@ LIDO_CAN_DEPOSIT = Gauge(
 
 TOPUP_GATEWAY_PAUSED = Gauge(
     'topup_gateway_paused',
-    '1 when TopUpGateway.isPaused() is true. 0 when ENABLE_TOP_UP=false.',
+    '1 when TopUpGateway.isPaused() is true. 0 when ENABLE_TOP_UP=false, and from DSM v6 (top-ups pause with the DSM: deposits_paused).',
     namespace=PROMETHEUS_PREFIX,
 )
 
@@ -157,7 +157,7 @@ TOPUP_GATEWAY_PAUSED = Gauge(
 # failed" counter cannot tell a role/delegate problem from a revert inside topUp() itself.
 TOPUP_EXECUTION_PATH = Enum(
     'topup_execution_path',
-    'How TopUpGateway.topUp is executed, resolved from on-chain TOP_UP_ROLE assignment.',
+    'Which identity sends top-ups, resolved from chain state: TOP_UP_ROLE on TopUpGateway, from DSM v6 DSM.getTopUpDepositor().',
     states=['direct', 'delegated', 'not_delegate', 'terminated', 'no_role'],
     namespace=PROMETHEUS_PREFIX,
 )
@@ -259,6 +259,17 @@ TOPUP_KEY_EXCLUDED = Counter(
     'topup_key_excluded',
     'Top-up candidate keys excluded from a top-up tx, by reason.',
     ['module_id', 'reason'],
+    namespace=PROMETHEUS_PREFIX,
+)
+
+# LIP-44: the bot's own front-run check, independent from the council daemon. 1 means a key of the
+# module has a first valid deposit with foreign withdrawal credentials; the module gets no top-ups
+# until that changes. Alert on it: guardians should have paused the DSM already.
+TOPUP_FRONT_RUN_DETECTED = Gauge(
+    'topup_front_run_detected',
+    '1 when a deposited key of the module was front-run (first valid deposit with foreign withdrawal credentials) '
+    'or has an invalid seed deposit signature.',
+    ['module_id'],
     namespace=PROMETHEUS_PREFIX,
 )
 
@@ -391,6 +402,7 @@ for _module_id in DEPOSIT_MODULES_WHITELIST:
     POSSIBLE_DEPOSITS_AMOUNT.labels(_module_id).set(0)
     DEPOSIT_AMOUNT_OK.labels(_module_id).set(0)
     MODULE_CONTRACT_MISSING.labels(_module_id).set(0)
+    TOPUP_FRONT_RUN_DETECTED.labels(_module_id).set(0)
 
 # Absent Gauges are indistinguishable from "feature disabled"; 0 is more honest.
 DEPOSITS_PAUSED.set(0)

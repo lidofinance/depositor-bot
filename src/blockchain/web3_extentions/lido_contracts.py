@@ -10,7 +10,11 @@ from web3.types import BlockIdentifier
 import variables
 from blockchain.contracts.delegation import DelegationContract
 from blockchain.contracts.deposit import DepositContract
-from blockchain.contracts.deposit_security_module import DepositSecurityModuleContract, DepositSecurityModuleContractV5
+from blockchain.contracts.deposit_security_module import (
+    DepositSecurityModuleContract,
+    DepositSecurityModuleContractV5,
+    DepositSecurityModuleContractV6,
+)
 from blockchain.contracts.guardian import GuardianContract
 from blockchain.contracts.lido import LidoContract
 from blockchain.contracts.lido_locator import LidoLocatorContract
@@ -26,10 +30,15 @@ logger = logging.getLogger(__name__)
 # and the digest folds the guardian in; below it, guardians are plain EOAs (the legacy path).
 GUARDIAN_DELEGATION_DSM_VERSION = 5
 
+# Optimistic top-ups (LIP-44) ship with DSM v6: top-ups go through `DSM.topUpBufferedEther` with no CL
+# proofs, and TopUpGateway leaves LidoLocator. Below this version top-ups go through TopUpGateway.
+OPTIMISTIC_TOP_UP_DSM_VERSION = 6
+
 # DSM contract class per on-chain version. Adding a version here is what "supports" it.
 DSM_CONTRACT_BY_VERSION: dict[int, type[DepositSecurityModuleContract]] = {
     4: DepositSecurityModuleContract,
     5: DepositSecurityModuleContractV5,
+    6: DepositSecurityModuleContractV6,
 }
 
 ZERO_ADDRESS = '0x0000000000000000000000000000000000000000'
@@ -129,6 +138,10 @@ class LidoContracts(Module):
         signing digest, and the GuardianSignature submission shape.
         """
         return self.dsm_version >= GUARDIAN_DELEGATION_DSM_VERSION
+
+    def optimistic_top_up_active(self) -> bool:
+        """Whether top-ups go through `DSM.topUpBufferedEther` (LIP-44) instead of TopUpGateway."""
+        return self.dsm_version >= OPTIMISTIC_TOP_UP_DSM_VERSION
 
     def _guardian_contract(self, address: ChecksumAddress) -> GuardianContract:
         """Returns a (cached) GuardianContract wrapper for a guardian delegation contract address.
@@ -230,8 +243,14 @@ class LidoContracts(Module):
         return self._staking_module_cache.get(module_id)
 
     def _load_topup_gateway(self):
+        # From DSM v6 LidoLocator has no `topUpGateway()`; calling it would revert and stop every bot.
+        # The attribute is left undefined then: only the pre-v6 top-up path reads it.
+        if self.optimistic_top_up_active():
+            self.__dict__.pop('topup_gateway', None)
+            return
+
         topup_gateway_address = self.lido_locator.top_up_gateway()
-        self.topup_gateway = cast(
+        self.topup_gateway: TopUpGatewayContract = cast(
             TopUpGatewayContract,
             self.w3.eth.contract(
                 address=topup_gateway_address,

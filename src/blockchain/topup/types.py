@@ -46,3 +46,32 @@ class TopUpProofData:
     key_indices: list[int]
     operator_ids: list[int]
     pending_balances_gwei: list[int]
+
+
+@dataclass
+class TopUpKey:
+    """One key of an optimistic top-up (LIP-44): no proof, just its coordinates and a limit."""
+
+    key_index: int
+    operator_id: int
+    pubkey: bytes
+    limit: int  # wei; 0 asks the module to drop the key from its top-up queue (CSM)
+
+
+@dataclass
+class TopUpRequest:
+    """Ready for DSM.topUpBufferedEther() call."""
+
+    keys: list[TopUpKey]
+
+    @property
+    def key_indices(self) -> list[int]:
+        return [k.key_index for k in self.keys]
+
+    @property
+    def operator_ids(self) -> list[int]:
+        return [k.operator_id for k in self.keys]
+
+    @property
+    def limits(self) -> list[int]:
+        return [k.limit for k in self.keys]

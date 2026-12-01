@@ -5,10 +5,15 @@ import pytest
 from web3 import Web3
 
 import variables
-from blockchain.contracts.deposit_security_module import DepositSecurityModuleContract, DepositSecurityModuleContractV5
+from blockchain.contracts.deposit_security_module import (
+    DepositSecurityModuleContract,
+    DepositSecurityModuleContractV5,
+    DepositSecurityModuleContractV6,
+)
 from blockchain.web3_extentions.lido_contracts import (
     DSM_CONTRACT_BY_VERSION,
     GUARDIAN_DELEGATION_DSM_VERSION,
+    OPTIMISTIC_TOP_UP_DSM_VERSION,
     ZERO_ADDRESS,
     ContractAddressChangedError,
     LidoContracts,
@@ -102,6 +107,31 @@ def test_dsm_contract_class_by_version():
     # v5 selects the delegation-aware contract class; v4 the legacy one.
     assert DSM_CONTRACT_BY_VERSION[5] is DepositSecurityModuleContractV5
     assert DSM_CONTRACT_BY_VERSION[4] is DepositSecurityModuleContract
+    assert DSM_CONTRACT_BY_VERSION[6] is DepositSecurityModuleContractV6
+
+
+@pytest.mark.unit
+def test_optimistic_top_up_active_gates_on_version():
+    lido = _make_lido_contracts(guardians=[], delegate_of={}, dsm_version=OPTIMISTIC_TOP_UP_DSM_VERSION)
+    assert lido.optimistic_top_up_active()
+    # v6 keeps the guardian delegation model of v5
+    assert lido.guardian_delegation_active()
+
+    lido.dsm_version = OPTIMISTIC_TOP_UP_DSM_VERSION - 1
+    assert not lido.optimistic_top_up_active()
+
+
+@pytest.mark.unit
+def test_topup_gateway_not_loaded_from_dsm_v6():
+    """LidoLocator has no topUpGateway() from DSM v6 — calling it would revert and stop every bot."""
+    lido = _make_lido_contracts(guardians=[], delegate_of={}, dsm_version=OPTIMISTIC_TOP_UP_DSM_VERSION)
+    lido.lido_locator = Mock()
+    lido.topup_gateway = Mock()  # left over from a pre-v6 load
+
+    lido._load_topup_gateway()
+
+    lido.lido_locator.top_up_gateway.assert_not_called()
+    assert 'topup_gateway' not in lido.__dict__
 
 
 # ─── Delegate-map TTL cache ───────────────────────────────────────────────────
