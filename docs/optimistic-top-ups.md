@@ -42,6 +42,10 @@ rewards above the effective balance are not topped up past the cap. Both strateg
 module's own headroom (`2,016 ETH − keyAllocatedBalance`), so the budget is not planned for amounts the module
 caps away.
 
+For a key without a registry entry only the pending deposits from the first one with a valid signature count, the same
+deposit the front-run check reads: the CL drops an invalid deposit before it (`apply_pending_deposit`). Counting it
+would lower the limit, and CSM takes a lowered limit as complete and drops the key from its queue.
+
 Keys are skipped when slashed or exiting, in a pending ConsolidationBus request, or below one step of headroom.
 CSM still sends such keys at the queue head with limit `0` so the module drops them (see the module docstring of
 `optimistic_csm02_strategy.py` for the queue rules). The same goes for a CSM key whose operator reached its manual

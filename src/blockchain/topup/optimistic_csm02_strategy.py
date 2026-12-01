@@ -89,6 +89,8 @@ class CSM02OptimisticTopUpStrategy(OptimisticTopUpStrategy):
         verdicts = self._front_run.check_module(module_id, withdrawal_credentials, key_states.values(), seeds)
         if verdicts is None:
             return None
+        # Limits count only the pending deposits the CL will credit: an invalid one before the seed is dropped.
+        key_states = {pubkey: self._front_run.creditable(state) for pubkey, state in key_states.items()}
 
         queued_operators = {lido_keys[k].operatorIndex for k in ('0x' + p.hex() for p in queue) if k in lido_keys}
         target_limit_reached = {op for op in queued_operators if csm.is_target_limit_reached(op)}

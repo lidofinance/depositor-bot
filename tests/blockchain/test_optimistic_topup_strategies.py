@@ -160,6 +160,7 @@ def _csm_strategy(queue: list[bytes], states: list[KeyState], capacity: int):
     csm.get_key_allocated_balances.side_effect = lambda op, start, count: [0] * count
     w3.eth.contract.return_value = csm
     front_run = Mock()
+    front_run.creditable.side_effect = lambda state: state
     front_run.check_module.return_value = {s.pubkey: OK for s in states}
     keys_api = Mock()
     keys_api.get_module_used_keys.return_value = [_lido_key(s.pubkey, i) for i, s in enumerate(states)]
@@ -238,6 +239,7 @@ def test_cmv2_request_caps_by_module_headroom_and_spreads_across_operators():
     indexer.sync_base_to_finalized.return_value = 10
     indexer.get_filter_set.return_value = set()
     front_run = Mock()
+    front_run.creditable.side_effect = lambda state: state
     front_run.check_module.return_value = {s.pubkey: OK for s in states}
 
     strategy = CMv2OptimisticTopUpStrategy(w3, Mock(), front_run, SeedSignatures())
@@ -263,6 +265,7 @@ def test_cmv2_front_run_stops_the_module():
     keys_api = Mock()
     keys_api.get_module_used_keys.return_value = [_lido_key(_pk(1), 0)]
     front_run = Mock()
+    front_run.creditable.side_effect = lambda state: state
     front_run.check_module.return_value = None
 
     strategy = CMv2OptimisticTopUpStrategy(w3, Mock(), front_run, SeedSignatures())
@@ -286,6 +289,7 @@ def _cmv2_strategy(allocations: dict[int, int], keys: list[LidoKey], states: lis
     indexer.sync_base_to_finalized.return_value = 10
     indexer.get_filter_set.return_value = set()
     front_run = Mock()
+    front_run.creditable.side_effect = lambda state: state
     front_run.check_module.return_value = {s.pubkey: OK for s in states}
     return CMv2OptimisticTopUpStrategy(w3, Mock(), front_run, SeedSignatures()), keys_api, indexer, cmv2, front_run
 

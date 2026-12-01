@@ -91,6 +91,8 @@ class CMv2OptimisticTopUpStrategy(OptimisticTopUpStrategy):
         if verdicts is None:
             _report_selected(module_id, 0, 0)
             return None
+        # Limits count only the pending deposits the CL will credit: an invalid one before the seed is dropped.
+        key_states = {pubkey: self._front_run.creditable(state) for pubkey, state in key_states.items()}
 
         selected_by_operator: dict[int, list[TopUpKey]] = {}
         consolidation_filtered = 0

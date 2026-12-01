@@ -10,6 +10,7 @@ from eth_consensus_specs.utils.ssz.bytes import Bytes32
 from blockchain.beacon_state.constants import FAR_FUTURE_EPOCH
 from blockchain.topup.frontrun import FrontRunChecker, FrontRunVerdict
 from blockchain.topup.key_state import KeyState, PendingDeposit
+from blockchain.topup.limits import ETH, cl_limit_wei
 from metrics.metrics import TOPUP_FRONT_RUN_DETECTED
 
 HOODI_GENESIS_FORK_VERSION = bytes.fromhex('10000910')
@@ -166,3 +167,29 @@ def test_seed_signature_is_verified_once():
 
     checker.check_module(16, LIDO_WC, [], seeds)
     checker._is_valid_signature.assert_not_called()
+
+
+@pytest.mark.unit
+def test_invalid_deposit_before_the_seed_does_not_lower_the_limit(checker):
+    """The CL drops it (`apply_pending_deposit`), so CSM would take the lowered limit as complete and dequeue the key."""
+    invalid = PendingDeposit(ATTACKER_WC, SEED_GWEI, b'\x00' * 96)
+    top_up = PendingDeposit(LIDO_WC, 1952 * 10**9, b'\x00' * 96)
+    key = _pending_key(invalid, _deposit(LIDO_WC), top_up)
+
+    credited = checker.creditable(key)
+
+    assert credited.pending_deposits == (_deposit(LIDO_WC), top_up)
+    assert cl_limit_wei(key) == 32 * ETH
+    assert cl_limit_wei(credited) == 64 * ETH
+
+
+@pytest.mark.unit
+def test_creditable_keeps_every_deposit_of_a_registry_key(checker):
+    key = KeyState(PUBKEY, 7, SEED_GWEI, LIDO_WC, False, FAR_FUTURE_EPOCH, (PendingDeposit(LIDO_WC, SEED_GWEI, b''),), 0)
+    assert checker.creditable(key) is key
+
+
+@pytest.mark.unit
+def test_creditable_without_a_valid_deposit_is_empty(checker):
+    key = _pending_key(PendingDeposit(LIDO_WC, SEED_GWEI, b'\x00' * 96))
+    assert checker.creditable(key).pending_deposits == ()

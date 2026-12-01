@@ -21,6 +21,7 @@ would collect them. The seed signature is the one the module stores for the key 
 
 import logging
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import replace
 from enum import StrEnum
 from functools import cached_property
 
@@ -114,10 +115,31 @@ class FrontRunChecker:
         if key.withdrawal_credentials is not None:
             return FrontRunVerdict.OK if key.withdrawal_credentials == withdrawal_credentials else FrontRunVerdict.FRONT_RUN
 
-        for deposit in key.pending_deposits:
+        first = self._first_valid_deposit(key)
+        if first is None:
+            return FrontRunVerdict.UNCONFIRMED
+        return (
+            FrontRunVerdict.OK
+            if key.pending_deposits[first].withdrawal_credentials == withdrawal_credentials
+            else FrontRunVerdict.FRONT_RUN
+        )
+
+    def creditable(self, key: KeyState) -> KeyState:
+        """The key with only the pending deposits the CL will credit to it.
+
+        Without a registry entry the CL drops a deposit with an invalid signature (`apply_pending_deposit`); the first
+        valid one creates the entry, and every deposit after it counts whatever its signature.
+        """
+        if key.in_registry:
+            return key
+        first = self._first_valid_deposit(key)
+        return replace(key, pending_deposits=() if first is None else key.pending_deposits[first:])
+
+    def _first_valid_deposit(self, key: KeyState) -> int | None:
+        for i, deposit in enumerate(key.pending_deposits):
             if self._is_valid_signature(key.pubkey, deposit.withdrawal_credentials, deposit.amount, deposit.signature):
-                return FrontRunVerdict.OK if deposit.withdrawal_credentials == withdrawal_credentials else FrontRunVerdict.FRONT_RUN
-        return FrontRunVerdict.UNCONFIRMED
+                return i
+        return None
 
     def _is_valid_signature(self, pubkey: bytes, withdrawal_credentials: bytes, amount: int, signature: bytes) -> bool:
         message = spec.DepositMessage(
