@@ -334,3 +334,36 @@ def test_csm_front_run_check_covers_all_module_keys():
 
     assert extract.call_args.args[1] == {_pk(1), _pk(2)}
     assert strategy._front_run.check_module.call_args.args[3] == {_pk(2): SEED_SIGNATURE}
+
+
+@pytest.mark.unit
+def test_cmv2_repeated_keys_api_row_funded_once():
+    """A key listed twice must not get its CL headroom twice: DSM v6 accepts repeated coordinates."""
+    a, b = _lido_key(_pk(1), 0, 0), _lido_key(_pk(2), 1, 0)
+    states = [_state(_pk(1), 1040), _state(_pk(2), pending_eth=32)]
+    strategy, keys_api, indexer, _cmv2, _front_run = _cmv2_strategy({0: 2016 * ETH}, [a, b], states)
+    keys_api.get_module_used_keys.return_value = [a, a, b]
+
+    with patch('blockchain.topup.optimistic_cmv2_strategy.extract_key_states', return_value={s.pubkey: s for s in states}):
+        request = strategy.get_topup_request(keys_api, Mock(), 1, '0xcmv2', 2016 * ETH, 10, indexer)
+
+    assert request is not None
+    assert list(zip(request.key_indices, [lim // ETH for lim in request.limits], strict=True)) == [(0, 1008), (1, 1008)]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    'rows',
+    [
+        pytest.param([_lido_key(_pk(1), 0, 0), _lido_key(_pk(1), 1, 0)], id='one pubkey at two indices'),
+        pytest.param([_lido_key(_pk(1), 0, 0), _lido_key(_pk(1), 0, 1)], id='one pubkey at two operators'),
+        pytest.param([_lido_key(_pk(1), 0, 0), _lido_key(_pk(2), 0, 0)], id='two pubkeys at one coordinate'),
+    ],
+)
+def test_cmv2_conflicting_keys_api_rows_stop_the_module(rows):
+    states = [_state(_pk(1), 100), _state(_pk(2), 100)]
+    strategy, keys_api, indexer, _cmv2, front_run = _cmv2_strategy({0: 4000 * ETH, 1: 4000 * ETH}, rows, states)
+
+    with patch('blockchain.topup.optimistic_cmv2_strategy.extract_key_states', return_value={s.pubkey: s for s in states}):
+        assert strategy.get_topup_request(keys_api, Mock(), 1, '0xcmv2', 8000 * ETH, 10, indexer) is None
+    front_run.check_module.assert_not_called()

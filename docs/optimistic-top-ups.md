@@ -72,5 +72,7 @@ state, which can be reorged, so it is re-evaluated every cycle.
 
 The checks run on Keys API pubkeys, and the guardians read the same Keys API. CMv2 funds the pubkey it stores at
 `(operator, index)`, so before sending the bot compares the selected keys with `getSigningKeys` and drops the
-module on a mismatch. CSM needs no such step: its queue pubkeys come from the module itself. The seed signature
+module on a mismatch. DSM v6 accepts a key twice in one call, so CMv2 drops repeated Keys API rows (a repeated
+row would get the key's CL headroom twice) and drops the module when a pubkey and an `(operator, index)` are not
+one-to-one. CSM needs no such step: its queue pubkeys come from the module itself. The seed signature
 read compares the stored pubkey with the Keys API one too, in both modules.

@@ -61,7 +61,10 @@ class CMv2OptimisticTopUpStrategy(OptimisticTopUpStrategy):
             return None
         logger.info({'msg': 'CMv2 operator allocations.', 'module_id': module_id, 'operators': allocation_by_operator})
 
-        all_keys = keys_api.get_module_used_keys(module_id)
+        all_keys = _unique_keys(keys_api.get_module_used_keys(module_id), module_id)
+        if all_keys is None:
+            _report_selected(module_id, 0, 0)
+            return None
         keys_by_operator = group_keys_by_operator(all_keys, list(allocation_by_operator))
 
         try:
@@ -127,6 +130,38 @@ def _report_selected(module_id: int, count: int, consolidation_filtered: int) ->
     TOPUP_CANDIDATES_SELECTED.labels(module_id).set(count)
     TOPUP_CANDIDATES_LAST_RUN_TIMESTAMP.labels(module_id).set(time.time())
     TOPUP_CONSOLIDATION_FILTERED.labels(module_id).set(consolidation_filtered)
+
+
+def _unique_keys(keys: list[LidoKey], module_id: int) -> list[LidoKey] | None:
+    """Drop repeated rows; None when a pubkey and a module coordinate are not one-to-one.
+
+    DSM v6 accepts a key twice in one call, so a repeated row would get its CL headroom twice.
+    """
+    by_pubkey: dict[str, LidoKey] = {}
+    by_coordinate: dict[tuple[int, int], LidoKey] = {}
+    unique: list[LidoKey] = []
+    conflicts: list[LidoKey] = []
+    for k in keys:
+        pubkey = k.key.lower()
+        seen = by_pubkey.get(pubkey) or by_coordinate.get((k.operatorIndex, k.index))
+        if seen is None:
+            by_pubkey[pubkey] = by_coordinate[(k.operatorIndex, k.index)] = k
+            unique.append(k)
+        elif (seen.key.lower(), seen.operatorIndex, seen.index) != (pubkey, k.operatorIndex, k.index):
+            conflicts.append(k)
+
+    if conflicts:
+        logger.error(
+            {
+                'msg': 'Keys API lists a pubkey or a key index twice. Module top-ups stopped.',
+                'module_id': module_id,
+                'keys': [{'operator_id': k.operatorIndex, 'index': k.index, 'pubkey': k.key} for k in conflicts],
+            }
+        )
+        return None
+    if len(unique) < len(keys):
+        logger.warning({'msg': 'Keys API repeats key rows.', 'module_id': module_id, 'repeated': len(keys) - len(unique)})
+    return unique
 
 
 def _exclusion_reason(state: KeyState | None, verdict: FrontRunVerdict | None, in_consolidation_bus: bool) -> TopUpExclusionReason | None:
