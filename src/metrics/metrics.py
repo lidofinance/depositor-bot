@@ -146,7 +146,7 @@ LIDO_CAN_DEPOSIT = Gauge(
 
 TOPUP_GATEWAY_PAUSED = Gauge(
     'topup_gateway_paused',
-    '1 when TopUpGateway.isPaused() is true. 0 when ENABLE_TOP_UP=false.',
+    '1 when TopUpGateway.isPaused() is true. 0 when ENABLE_TOP_UP=false, and from DSM v6 (top-ups pause with the DSM: deposits_paused).',
     namespace=PROMETHEUS_PREFIX,
 )
 
@@ -157,7 +157,7 @@ TOPUP_GATEWAY_PAUSED = Gauge(
 # failed" counter cannot tell a role/delegate problem from a revert inside topUp() itself.
 TOPUP_EXECUTION_PATH = Enum(
     'topup_execution_path',
-    'How TopUpGateway.topUp is executed, resolved from on-chain TOP_UP_ROLE assignment.',
+    'Which identity sends top-ups, resolved from chain state: TOP_UP_ROLE on TopUpGateway, from DSM v6 DSM.getTopUpDepositor().',
     states=['direct', 'delegated', 'not_delegate', 'terminated', 'no_role'],
     namespace=PROMETHEUS_PREFIX,
 )
@@ -267,7 +267,8 @@ TOPUP_KEY_EXCLUDED = Counter(
 # until that changes. Alert on it: guardians should have paused the DSM already.
 TOPUP_FRONT_RUN_DETECTED = Gauge(
     'topup_front_run_detected',
-    '1 when a deposited key of the module was front-run (first valid deposit with foreign withdrawal credentials).',
+    '1 when a deposited key of the module was front-run (first valid deposit with foreign withdrawal credentials) '
+    'or has an invalid seed deposit signature.',
     ['module_id'],
     namespace=PROMETHEUS_PREFIX,
 )
