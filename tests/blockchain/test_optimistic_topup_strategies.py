@@ -11,6 +11,7 @@ from blockchain.topup.key_state import KeyState, PendingDeposit
 from blockchain.topup.limits import ETH, GWEI
 from blockchain.topup.optimistic_cmv2_strategy import CMv2OptimisticTopUpStrategy, _exclusion_reason, _take_up_to_allocation
 from blockchain.topup.optimistic_csm02_strategy import CSM02OptimisticTopUpStrategy, walk_queue
+from blockchain.topup.seed_signatures import SeedSignatures
 from blockchain.topup.types import TopUpKey
 from providers.keys_api import LidoKey
 
@@ -42,13 +43,22 @@ def _state(pubkey: bytes, balance_eth: float | None = None, pending_eth: float =
 
 
 def _lido_key(pubkey: bytes, index: int, operator: int = 0) -> LidoKey:
-    return LidoKey(key=_hex(pubkey), index=index, operatorIndex=operator, depositSignature='0x' + 'cd' * 96)
+    return LidoKey(key=_hex(pubkey), index=index, operatorIndex=operator)
 
 
 def _module_storage(keys: list[LidoKey]):
     """`getSigningKeys` over the given keys: concatenated pubkeys of an operator's index range."""
     stored = {(k.operatorIndex, k.index): bytes.fromhex(k.key[2:]) for k in keys}
     return lambda op, start, count: b''.join(stored.get((op, i), b'\xee' * 48) for i in range(start, start + count))
+
+
+SEED_SIGNATURE = b'\xcd' * 96
+
+
+def _module_storage_with_signatures(keys: list[LidoKey]):
+    """`getSigningKeysWithSignatures` over the given keys; every stored signature is SEED_SIGNATURE."""
+    pubkeys = _module_storage(keys)
+    return lambda op, start, count: (pubkeys(op, start, count), SEED_SIGNATURE * count)
 
 
 # ─── CSM: queue walk ──────────────────────────────────────────────────────────
@@ -144,7 +154,8 @@ def _csm_strategy(queue: list[bytes], states: list[KeyState], capacity: int):
     front_run.check_module.return_value = {s.pubkey: OK for s in states}
     keys_api = Mock()
     keys_api.get_module_used_keys.return_value = [_lido_key(s.pubkey, i) for i, s in enumerate(states)]
-    strategy = CSM02OptimisticTopUpStrategy(w3, Mock(), front_run)
+    csm.get_signing_keys_with_signatures.side_effect = _module_storage_with_signatures(keys_api.get_module_used_keys.return_value)
+    strategy = CSM02OptimisticTopUpStrategy(w3, Mock(), front_run, SeedSignatures())
     return strategy, keys_api, {s.pubkey: s for s in states}
 
 
@@ -213,13 +224,14 @@ def test_cmv2_request_caps_by_module_headroom_and_spreads_across_operators():
     keys_api = Mock()
     keys_api.get_module_used_keys.return_value = [_lido_key(_pk(1), 0, 0), _lido_key(_pk(2), 1, 0), _lido_key(_pk(3), 0, 1)]
     cmv2.get_signing_keys.side_effect = _module_storage(keys_api.get_module_used_keys.return_value)
+    cmv2.get_signing_keys_with_signatures.side_effect = _module_storage_with_signatures(keys_api.get_module_used_keys.return_value)
     indexer = Mock()
     indexer.sync_base_to_finalized.return_value = 10
     indexer.get_filter_set.return_value = set()
     front_run = Mock()
     front_run.check_module.return_value = {s.pubkey: OK for s in states}
 
-    strategy = CMv2OptimisticTopUpStrategy(w3, Mock(), front_run)
+    strategy = CMv2OptimisticTopUpStrategy(w3, Mock(), front_run, SeedSignatures())
     with patch('blockchain.topup.optimistic_cmv2_strategy.extract_key_states', return_value={s.pubkey: s for s in states}):
         request = strategy.get_topup_request(keys_api, Mock(), 1, '0xcmv2', 3000 * ETH, 10, indexer)
 
@@ -244,7 +256,7 @@ def test_cmv2_front_run_stops_the_module():
     front_run = Mock()
     front_run.check_module.return_value = None
 
-    strategy = CMv2OptimisticTopUpStrategy(w3, Mock(), front_run)
+    strategy = CMv2OptimisticTopUpStrategy(w3, Mock(), front_run, SeedSignatures())
     with patch('blockchain.topup.optimistic_cmv2_strategy.extract_key_states', return_value={_pk(1): _state(_pk(1), 100)}):
         assert strategy.get_topup_request(keys_api, Mock(), 1, '0xcmv2', 32 * ETH, 10, MagicMock()) is None
     cmv2.get_key_allocated_balances.assert_not_called()
@@ -257,6 +269,7 @@ def _cmv2_strategy(allocations: dict[int, int], keys: list[LidoKey], states: lis
     cmv2.get_deposits_allocation.return_value = (sum(allocations.values()), list(allocations), list(allocations.values()))
     cmv2.get_key_allocated_balances.side_effect = lambda op, start, count: [0] * count
     cmv2.get_signing_keys.side_effect = _module_storage(keys)
+    cmv2.get_signing_keys_with_signatures.side_effect = _module_storage_with_signatures(keys)
     w3.eth.contract.return_value = cmv2
     keys_api = Mock()
     keys_api.get_module_used_keys.return_value = keys
@@ -265,14 +278,14 @@ def _cmv2_strategy(allocations: dict[int, int], keys: list[LidoKey], states: lis
     indexer.get_filter_set.return_value = set()
     front_run = Mock()
     front_run.check_module.return_value = {s.pubkey: OK for s in states}
-    return CMv2OptimisticTopUpStrategy(w3, Mock(), front_run), keys_api, indexer, cmv2, front_run
+    return CMv2OptimisticTopUpStrategy(w3, Mock(), front_run, SeedSignatures()), keys_api, indexer, cmv2, front_run
 
 
 @pytest.mark.unit
 def test_cmv2_front_run_check_covers_operators_without_allocation():
     """LIP-44 checks the module's deposited keys: a front-run at an operator with no budget still stops the module."""
     keys = [_lido_key(_pk(1), 0, 0), _lido_key(_pk(2), 0, 1)]
-    states = [_state(_pk(1), 100), _state(_pk(2), 100)]
+    states = [_state(_pk(1), 100), _state(_pk(2), pending_eth=32)]
     strategy, keys_api, indexer, _cmv2, front_run = _cmv2_strategy({0: 64 * ETH}, keys, states)
 
     with patch('blockchain.topup.optimistic_cmv2_strategy.extract_key_states', return_value={s.pubkey: s for s in states}) as extract:
@@ -280,7 +293,8 @@ def test_cmv2_front_run_check_covers_operators_without_allocation():
 
     assert extract.call_args.args[1] == {_pk(1), _pk(2)}
     assert {k.pubkey for k in front_run.check_module.call_args.args[2]} == {_pk(1), _pk(2)}
-    assert front_run.check_module.call_args.args[3] == {_pk(1): b'\xcd' * 96, _pk(2): b'\xcd' * 96}
+    # seed signatures from the module storage, only for keys without a registry entry
+    assert front_run.check_module.call_args.args[3] == {_pk(2): SEED_SIGNATURE}
 
 
 @pytest.mark.unit
@@ -312,11 +326,11 @@ def test_cmv2_module_storage_read_once_per_operator_over_its_index_range():
 def test_csm_front_run_check_covers_all_module_keys():
     """Not only the queue head: a front-run anywhere in the module stops its top-ups."""
     queued = _state(_pk(1), 100)
-    elsewhere = _state(_pk(2), 100)
+    elsewhere = _state(_pk(2), pending_eth=32)
     strategy, keys_api, by_pubkey = _csm_strategy([_pk(1)], [queued, elsewhere], capacity=5)
 
     with patch('blockchain.topup.optimistic_csm02_strategy.extract_key_states', return_value=by_pubkey) as extract:
         strategy.get_topup_request(keys_api, Mock(), 4, '0xcsm', 100 * ETH, 10, Mock())
 
     assert extract.call_args.args[1] == {_pk(1), _pk(2)}
-    assert strategy._front_run.check_module.call_args.args[3] == {_pk(1): b'\xcd' * 96, _pk(2): b'\xcd' * 96}
+    assert strategy._front_run.check_module.call_args.args[3] == {_pk(2): SEED_SIGNATURE}

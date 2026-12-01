@@ -80,9 +80,9 @@ class FrontRunChecker:
     ) -> dict[bytes, FrontRunVerdict] | None:
         """Verdict per key, or None when any deposited key of the module fails the check — the module then gets no top-up.
 
-        `seed_signatures` holds every deposited key of the module, also the ones the CL does not show yet: a seed
-        with an invalid signature may already be dropped. Keys with a registry entry skip the seed check, since
-        the entry and its credentials already decide where a top-up goes.
+        `seed_signatures` holds the module-stored seed signature of every deposited key without a registry entry,
+        also the ones the CL does not show yet: a seed with an invalid signature may already be dropped. Keys with
+        a registry entry skip the seed check, since the entry and its credentials already decide where a top-up goes.
         """
         states = {key.pubkey: key for key in keys}
         verdicts = {pubkey: self.check(key, withdrawal_credentials) for pubkey, key in states.items()}

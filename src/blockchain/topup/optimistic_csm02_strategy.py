@@ -31,19 +31,21 @@ from blockchain.deposit_strategy.gas_price_calculator import GasPriceCalculator
 from blockchain.topup.frontrun import FrontRunChecker, FrontRunVerdict
 from blockchain.topup.key_state import KeyState, extract_key_states
 from blockchain.topup.limits import TOP_UP_STEP_WEI, cl_limit_wei, floor_to_step, module_limit_wei
+from blockchain.topup.seed_signatures import SeedSignatures, without_registry_entry
 from blockchain.topup.strategy import OptimisticTopUpStrategy
 from blockchain.topup.types import TopUpKey, TopUpRequest
 from blockchain.typings import Web3
 from metrics.metrics import TOPUP_CANDIDATES_LAST_RUN_TIMESTAMP, TOPUP_CANDIDATES_SELECTED
-from providers.keys_api import KeysAPIClient, LidoKey, seed_signatures
+from providers.keys_api import KeysAPIClient, LidoKey
 
 logger = logging.getLogger(__name__)
 
 
 class CSM02OptimisticTopUpStrategy(OptimisticTopUpStrategy):
-    def __init__(self, w3: Web3, gas_price_calculator: GasPriceCalculator, front_run: FrontRunChecker):
+    def __init__(self, w3: Web3, gas_price_calculator: GasPriceCalculator, front_run: FrontRunChecker, seed_signatures: SeedSignatures):
         super().__init__(w3, gas_price_calculator)
         self._front_run = front_run
+        self._seed_signatures = seed_signatures
 
     def get_topup_request(
         self,
@@ -79,7 +81,10 @@ class CSM02OptimisticTopUpStrategy(OptimisticTopUpStrategy):
         pubkeys = {Web3.to_bytes(hexstr=HexStr(k)) for k in lido_keys} | set(queue)
         key_states = extract_key_states(ensure_beacon_state(), pubkeys)
         withdrawal_credentials = self.w3.lido.staking_router.get_staking_module_withdrawal_credentials(module_id)
-        verdicts = self._front_run.check_module(module_id, withdrawal_credentials, key_states.values(), seed_signatures(lido_keys.values()))
+        seeds = self._seed_signatures.read(csm, module_id, without_registry_entry(lido_keys.values(), key_states))
+        if seeds is None:
+            return None
+        verdicts = self._front_run.check_module(module_id, withdrawal_credentials, key_states.values(), seeds)
         if verdicts is None:
             return None
 

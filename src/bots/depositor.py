@@ -38,6 +38,7 @@ from blockchain.topup.csm02_strategy import CSM02TopUpStrategy
 from blockchain.topup.frontrun import FrontRunChecker
 from blockchain.topup.optimistic_cmv2_strategy import CMv2OptimisticTopUpStrategy
 from blockchain.topup.optimistic_csm02_strategy import CSM02OptimisticTopUpStrategy
+from blockchain.topup.seed_signatures import SeedSignatures
 from blockchain.topup.strategy import OptimisticTopUpStrategy, TopUpStrategy
 from blockchain.typings import Web3
 from blockchain.web3_extentions.lido_contracts import ZERO_ADDRESS
@@ -202,8 +203,9 @@ class DepositorBot:
         self._cmv2_topup_strategy = CMv2TopUpStrategy(w3, gas_price_calculator)
         self._csm02_topup_strategy = CSM02TopUpStrategy(w3, gas_price_calculator)
         front_run = FrontRunChecker(cl.get_genesis_fork_version)
-        self._cmv2_optimistic_strategy = CMv2OptimisticTopUpStrategy(w3, gas_price_calculator, front_run)
-        self._csm02_optimistic_strategy = CSM02OptimisticTopUpStrategy(w3, gas_price_calculator, front_run)
+        seed_signatures = SeedSignatures()
+        self._cmv2_optimistic_strategy = CMv2OptimisticTopUpStrategy(w3, gas_price_calculator, front_run, seed_signatures)
+        self._csm02_optimistic_strategy = CSM02OptimisticTopUpStrategy(w3, gas_price_calculator, front_run, seed_signatures)
         self._keys_api = keys_api
         self._cl = cl
         self._consolidation_indexer = self._build_consolidation_indexer()

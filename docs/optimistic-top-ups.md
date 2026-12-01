@@ -52,11 +52,13 @@ one data path's bug does not hide a front-run in the other:
 - a key with a registry entry: its withdrawal credentials must equal `getStakingModuleWithdrawalCredentials`;
 - a key without one: the first entry in `pending_deposits` with a valid BLS signature decides, as in
   `apply_pending_deposit`. The domain uses the network's `GENESIS_FORK_VERSION` from the CL;
-- a key without a registry entry also needs a valid seed signature: the one the module stores for the key (Keys
-  API `depositSignature`), over the module's credentials and 32 ETH. A top-up carries no valid signature, so with
-  an invalid seed the CL drops the seed and every top-up, and a later valid deposit with foreign credentials
-  would collect them (LIP-44, "A missed invalid signature costs more"). This also covers a key whose invalid seed
-  the CL has already dropped and no longer shows.
+- a key without a registry entry also needs a valid seed signature over the module's credentials and 32 ETH. The
+  bot reads the signature from the module storage (`getSigningKeysWithSignatures`, once per key): that is what the
+  module sent with the seed, while the Keys API copy is what the guardians check, so the two checks do not share a
+  data path. A top-up carries no valid signature, so with an invalid seed the CL drops the seed and every top-up,
+  and a later valid deposit with foreign credentials would collect them (LIP-44, "A missed invalid signature costs
+  more"). This also covers a key whose invalid seed the CL has already dropped and no longer shows. Such a key never
+  gets ETH anyway (no valid deposit on the CL, so `front_run_unconfirmed`); the seed check is what raises the alarm.
 
 The check covers every deposited key of the module (Keys API `used` keys), not only this cycle's candidates,
 so the alarm does not clear while a front-run key sits at an operator or queue position that gets no budget.
@@ -68,4 +70,5 @@ state, which can be reorged, so it is re-evaluated every cycle.
 
 The checks run on Keys API pubkeys, and the guardians read the same Keys API. CMv2 funds the pubkey it stores at
 `(operator, index)`, so before sending the bot compares the selected keys with `getSigningKeys` and drops the
-module on a mismatch. CSM needs no such step: its queue pubkeys come from the module itself.
+module on a mismatch. CSM needs no such step: its queue pubkeys come from the module itself. The seed signature
+read compares the stored pubkey with the Keys API one too, in both modules.

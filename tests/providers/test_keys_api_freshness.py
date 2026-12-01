@@ -8,7 +8,7 @@ from providers.keys_api import KeysAPIClient
 @pytest.mark.unit
 def test_get_module_used_keys_reports_freshness_from_meta():
     client = KeysAPIClient(host='http://kapi.example')
-    data = {'keys': [{'key': '0xAA', 'index': 0, 'operatorIndex': 1, 'depositSignature': '0xBB'}]}
+    data = {'keys': [{'key': '0xAA', 'index': 0, 'operatorIndex': 1}]}
     meta = {'meta': {'elBlockSnapshot': {'blockNumber': 123, 'blockHash': '0x1', 'timestamp': 1000, 'lastChangedBlockHash': '0x2'}}}
     client._get = Mock(return_value=(data, meta))
 

@@ -1,6 +1,5 @@
 import logging
 import time
-from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -13,14 +12,13 @@ logger = logging.getLogger(__name__)
 class LidoKey(NamedTuple):
     """Minimal Lido key representation — only fields used downstream.
 
-    Always access via named attributes (.key, .index, .operatorIndex, .depositSignature);
+    Always access via named attributes (.key, .index, .operatorIndex);
     don't rely on tuple-like behavior (positional index, == with plain tuple).
     """
 
     key: str
     index: int
     operatorIndex: int
-    depositSignature: str = ''  # the seed deposit signature the module stores for the key
 
     @classmethod
     def from_response(cls, **kwargs) -> 'LidoKey':
@@ -28,7 +26,6 @@ class LidoKey(NamedTuple):
             key=kwargs['key'].lower(),
             index=kwargs['index'],
             operatorIndex=kwargs['operatorIndex'],
-            depositSignature=kwargs['depositSignature'].lower(),
         )
 
 
@@ -40,11 +37,6 @@ class KeysApiStatus:
     @classmethod
     def from_response(cls, **kwargs) -> 'KeysApiStatus':
         return cls(appVersion=kwargs['appVersion'], chainId=kwargs['chainId'])
-
-
-def seed_signatures(keys: Iterable[LidoKey]) -> dict[bytes, bytes]:
-    """{pubkey: seed deposit signature} of the keys."""
-    return {bytes.fromhex(k.key[2:]): bytes.fromhex(k.depositSignature[2:]) for k in keys if k.depositSignature}
 
 
 def group_keys_by_operator(keys: list[LidoKey], operator_ids: list[int]) -> dict[int, list[LidoKey]]:
