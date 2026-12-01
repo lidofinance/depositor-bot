@@ -55,16 +55,23 @@ def _module_storage(keys: list[LidoKey]):
 
 
 def _walk(
-    states: list[KeyState], allocation_eth: int, verdicts: dict | None = None, operators: list[int] | None = None, target_limited=()
+    states: list[KeyState],
+    allocation_eth: int,
+    verdicts: dict | None = None,
+    operators: list[int] | None = None,
+    target_limited=(),
+    module_limits_eth: dict[bytes, int] | None = None,
 ) -> list[tuple[int, int]]:
     queue = [s.pubkey for s in states]
     operators = operators or [0] * len(states)
+    module_limits_eth = module_limits_eth or {}
     keys = walk_queue(
         queue,
         {s.pubkey: s for s in states},
         verdicts or {s.pubkey: OK for s in states},
         {_hex(s.pubkey): _lido_key(s.pubkey, i, operators[i]) for i, s in enumerate(states)},
         set(target_limited),
+        {_hex(s.pubkey): module_limits_eth.get(s.pubkey, 2016) * ETH for s in states},
         allocation_eth * ETH,
         module_id=4,
     )
@@ -88,6 +95,20 @@ def test_csm_key_of_an_operator_at_its_target_limit_is_flushed():
     """The module allocates it zero; only a zero limit makes it leave the queue head."""
     states = [_state(_pk(1), 100), _state(_pk(2), 100)]
     assert _walk(states, allocation_eth=100, operators=[7, 8], target_limited={7}) == [(0, 0), (1, 1948)]
+
+
+@pytest.mark.unit
+def test_csm_limit_capped_by_module_headroom():
+    """The module caps the limit to its own headroom; planning with the CL limit would starve later keys."""
+    states = [_state(_pk(1), 100), _state(_pk(2), 2000)]
+    assert _walk(states, allocation_eth=1100, module_limits_eth={_pk(1): 1016}) == [(0, 1016), (1, 48)]
+
+
+@pytest.mark.unit
+def test_csm_key_full_in_the_module_is_flushed():
+    """The module would cap it to zero anyway: a positive limit must not take budget or make the call look funded."""
+    states = [_state(_pk(1), 100), _state(_pk(2), 2000)]
+    assert _walk(states, allocation_eth=100, module_limits_eth={_pk(1): 0}) == [(0, 0), (1, 48)]
 
 
 @pytest.mark.unit
@@ -117,6 +138,7 @@ def _csm_strategy(queue: list[bytes], states: list[KeyState], capacity: int):
     csm.get_keys_for_top_up.return_value = queue
     csm.get_top_up_queue_capacity.return_value = capacity
     csm.is_target_limit_reached.return_value = False
+    csm.get_key_allocated_balances.side_effect = lambda op, start, count: [0] * count
     w3.eth.contract.return_value = csm
     front_run = Mock()
     front_run.check_module.return_value = {s.pubkey: OK for s in states}
@@ -137,6 +159,17 @@ def test_csm_flush_only_call_only_when_queue_is_full(capacity, sent):
     assert (request is not None) is sent
     if request:
         assert request.limits == [0]
+
+
+@pytest.mark.unit
+def test_csm_module_headroom_read_once_per_operator_over_its_queued_range():
+    states = [_state(_pk(1), 100), _state(_pk(2), 100), _state(_pk(3), 100)]
+    strategy, keys_api, by_pubkey = _csm_strategy([_pk(1), _pk(2), _pk(3)], states, capacity=5)
+    keys_api.get_module_used_keys.return_value = [_lido_key(_pk(1), 3, 7), _lido_key(_pk(2), 0, 8), _lido_key(_pk(3), 5, 7)]
+    with patch('blockchain.topup.optimistic_csm02_strategy.extract_key_states', return_value=by_pubkey):
+        strategy.get_topup_request(keys_api, Mock(), 4, '0xcsm', 100 * ETH, 10, Mock())
+    csm = strategy.w3.eth.contract.return_value
+    assert sorted(c.args for c in csm.get_key_allocated_balances.call_args_list) == [(7, 3, 3), (8, 0, 1)]
 
 
 # ─── CMv2 ─────────────────────────────────────────────────────────────────────

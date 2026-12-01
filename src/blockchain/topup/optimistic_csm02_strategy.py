@@ -1,11 +1,13 @@
 """Optimistic top-up strategy for CSM with 0x02 credentials (LIP-44, DSM v6).
 
-CSM accepts keys only in its top-up queue order, starting at the head. A key leaves the queue when its
-allocation equals its limit, so:
+CSM accepts keys only in its top-up queue order, starting at the head. It caps each limit (to zero for a
+key it knows is slashed or withdrawn, or whose operator reached its manual target limit, otherwise to the
+key's own headroom), and a key leaves the queue when its allocation equals the capped limit, so:
 
 - a slashed or exiting key, a key of an operator at its manual target limit, or one with less than a step
-  of headroom, goes in with limit 0 — the module drops it and the queue moves on (with a positive limit the
-  module would allocate zero and keep the key at the head);
+  of headroom on the CL or in the module, goes in with limit 0 — the module drops it and the queue moves on.
+  The bot sets it to zero itself because the module learns of a CL exit only later, and because the budget
+  must not be planned for amounts the module caps away;
 - a fundable key goes in with its full limit; if the budget covers only part of it, the module keeps it
   at the head, so it must be the last key of the call (anything after it reverts);
 - the walk stops at the first key the bot cannot evaluate, since a later key cannot skip it.
@@ -28,7 +30,7 @@ from blockchain.contracts.csm02 import CSM02Contract
 from blockchain.deposit_strategy.gas_price_calculator import GasPriceCalculator
 from blockchain.topup.frontrun import FrontRunChecker, FrontRunVerdict
 from blockchain.topup.key_state import KeyState, extract_key_states
-from blockchain.topup.limits import TOP_UP_STEP_WEI, cl_limit_wei, floor_to_step
+from blockchain.topup.limits import TOP_UP_STEP_WEI, cl_limit_wei, floor_to_step, module_limit_wei
 from blockchain.topup.strategy import OptimisticTopUpStrategy
 from blockchain.topup.types import TopUpKey, TopUpRequest
 from blockchain.typings import Web3
@@ -83,7 +85,8 @@ class CSM02OptimisticTopUpStrategy(OptimisticTopUpStrategy):
 
         queued_operators = {lido_keys[k].operatorIndex for k in ('0x' + p.hex() for p in queue) if k in lido_keys}
         target_limit_reached = {op for op in queued_operators if csm.is_target_limit_reached(op)}
-        keys = walk_queue(queue, key_states, verdicts, lido_keys, target_limit_reached, module_allocation, module_id)
+        module_limits = _module_limits(csm, [lido_keys[k] for k in ('0x' + p.hex() for p in queue) if k in lido_keys])
+        keys = walk_queue(queue, key_states, verdicts, lido_keys, target_limit_reached, module_limits, module_allocation, module_id)
 
         if not keys or (all(k.limit == 0 for k in keys) and not queue_full):
             logger.info({'msg': 'CSM top-up: nothing to fund, a flush-only call is not worth the deposit slot.', 'module_id': module_id})
@@ -100,12 +103,30 @@ class CSM02OptimisticTopUpStrategy(OptimisticTopUpStrategy):
         return TopUpRequest(keys)
 
 
+def _module_limits(csm: CSM02Contract, queued: list[LidoKey]) -> dict[str, int]:
+    """What the module still lets each queued key receive, by pubkey. One read per operator: an operator's
+    keys enter the queue in deposit order, so their indices are close together."""
+    by_operator: dict[int, list[LidoKey]] = {}
+    for k in queued:
+        by_operator.setdefault(k.operatorIndex, []).append(k)
+
+    limits: dict[str, int] = {}
+    for operator_id, keys in by_operator.items():
+        start = min(k.index for k in keys)
+        count = max(k.index for k in keys) - start + 1
+        allocated = csm.get_key_allocated_balances(operator_id, start, count)
+        for k in keys:
+            limits[k.key] = module_limit_wei(allocated[k.index - start])
+    return limits
+
+
 def walk_queue(
     queue: list[bytes],
     key_states: dict[bytes, KeyState],
     verdicts: dict[bytes, FrontRunVerdict],
     lido_keys: dict[str, LidoKey],
     target_limit_reached: set[int],
+    module_limits: dict[str, int],
     allocation_wei: int,
     module_id: int,
 ) -> list[TopUpKey]:
@@ -130,7 +151,7 @@ def walk_queue(
             break
 
         flush = state.slashed or state.is_exiting or lido_key.operatorIndex in target_limit_reached
-        limit = 0 if flush else cl_limit_wei(state)
+        limit = 0 if flush else min(cl_limit_wei(state), module_limits[pubkey_hex])
         if limit < TOP_UP_STEP_WEI:
             result.append(TopUpKey(lido_key.index, lido_key.operatorIndex, pubkey, 0))
             continue

@@ -33,14 +33,15 @@ module. The strategies therefore never send an all-zero call, except to flush a 
 
 `src/blockchain/topup/limits.py`: `2,048 ETH − (balance + pending deposits + incoming pending consolidations)`
 on the CL, rounded down to the module's 2 ETH step. The real balance is used, not the effective balance, so
-rewards above the effective balance are not topped up past the cap. CMv2 also lowers the limit to the
-module's own headroom (`2,016 ETH − keyAllocatedBalance`).
+rewards above the effective balance are not topped up past the cap. Both strategies also lower the limit to the
+module's own headroom (`2,016 ETH − keyAllocatedBalance`), so the budget is not planned for amounts the module
+caps away.
 
 Keys are skipped when slashed or exiting, in a pending ConsolidationBus request, or below one step of headroom.
 CSM still sends such keys at the queue head with limit `0` so the module drops them (see the module docstring of
 `optimistic_csm02_strategy.py` for the queue rules). The same goes for a CSM key whose operator reached its manual
-target limit (`getNodeOperator`): the module allocates it zero, and only a zero limit makes it leave the head. CMv2
-needs no such step, since its operator allocation already leaves such operators out.
+target limit (`getNodeOperator`): the module caps it to zero anyway, the bot does the same so the budget goes to the
+next keys. CMv2 needs no such step, since its operator allocation already leaves such operators out.
 
 ## Front-run check
 
@@ -60,7 +61,8 @@ one data path's bug does not hide a front-run in the other:
 The check covers every deposited key of the module (Keys API `used` keys), not only this cycle's candidates,
 so the alarm does not clear while a front-run key sits at an operator or queue position that gets no budget.
 Any front-run key or invalid seed stops top-ups to the whole module and sets
-`topup_front_run_detected{module_id} = 1` — alert on it; the log line names each key and the reason. A key with no valid deposit on the CL yet is skipped (`front_run_unconfirmed`) and retried next cycle.
+`topup_front_run_detected{module_id} = 1` — alert on it. It is evaluated only when the module reaches the
+top-up step (buffer, gates, allocation, gas), so it holds the last evaluated value; the log line names each key and the reason. A key with no valid deposit on the CL yet is skipped (`front_run_unconfirmed`) and retried next cycle.
 Only verdicts from a registry entry are cached in memory; a verdict from `pending_deposits` comes from the head
 state, which can be reorged, so it is re-evaluated every cycle.
 

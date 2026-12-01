@@ -26,10 +26,11 @@ class CSM02Contract(ContractInterface):
         return response
 
     def get_top_up_queue_capacity(self, block_identifier: BlockIdentifier = 'latest') -> int:
-        """Free seats left in the top-up queue (limit - length). 0 means the queue is full, which
-        caps the module's seed capacity to zero (getStakingModuleSummary)."""
+        """Free seats left in the top-up queue. 0 means the queue is full, which caps the module's seed
+        capacity to zero (getStakingModuleSummary). Clamped like `TopUpQueueLib.capacity`: the limit can be
+        set below the current length."""
         _enabled, limit, length, _head = self.functions.getTopUpQueue().call(block_identifier=block_identifier)
-        capacity = limit - length
+        capacity = max(limit - length, 0)
         logger.info(
             {
                 'msg': 'Call `getTopUpQueue()`.',
@@ -40,6 +41,26 @@ class CSM02Contract(ContractInterface):
             }
         )
         return capacity
+
+    def get_key_allocated_balances(
+        self,
+        node_operator_id: int,
+        start_index: int,
+        keys_count: int,
+        block_identifier: BlockIdentifier = 'latest',
+    ) -> list[int]:
+        """Module-tracked top-up balance (wei, above the 32 ETH seed) for keys
+        [start_index, start_index + keys_count) of an operator.
+        """
+        response = self.functions.getKeyAllocatedBalances(node_operator_id, start_index, keys_count).call(block_identifier=block_identifier)
+        logger.info(
+            {
+                'msg': f'Call `getKeyAllocatedBalances({node_operator_id}, {start_index}, {keys_count})`.',
+                'balances_count': len(response),
+                'block_identifier': repr(block_identifier),
+            }
+        )
+        return response
 
     def is_target_limit_reached(self, node_operator_id: int, block_identifier: BlockIdentifier = 'latest') -> bool:
         """The operator has a manual target limit and as many non-withdrawn deposited keys as it allows.
