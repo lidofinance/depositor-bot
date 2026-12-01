@@ -10,7 +10,12 @@ from blockchain.beacon_state.state import load_raw_beacon_state
 def _sources(fixtures, parent_beacon_block_root: bytes):
     slot, proposer_index, parent_root, state_root, body_root = fixtures['beacon_block_header']
     w3 = MagicMock()
-    w3.eth.get_block.return_value = {'parentBeaconBlockRoot': parent_beacon_block_root, 'timestamp': 0}
+    w3.eth.get_block.return_value = {
+        'parentBeaconBlockRoot': parent_beacon_block_root,
+        'timestamp': 0,
+        'number': 100,
+        'hash': b'\x0b' * 32,
+    }
     cl = MagicMock()
     cl.get_block_header.return_value = {
         'slot': str(slot),
@@ -33,6 +38,7 @@ def test_state_anchored_to_execution_block(top_up_proof_fixtures):
     root = _block_root(top_up_proof_fixtures)
     raw = load_raw_beacon_state(*_sources(top_up_proof_fixtures, root))
     assert raw.parent_beacon_block_root == root
+    assert (raw.execution_block_number, raw.execution_block_hash) == (100, b'\x0b' * 32)
 
 
 @pytest.mark.unit

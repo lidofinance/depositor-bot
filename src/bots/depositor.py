@@ -716,6 +716,19 @@ class DepositorBot:
                 )
                 return PhaseOutcome.SKIPPED
 
+        # The limits count the pending deposits of the planning state. If a reorg dropped its execution block, a counted
+        # top-up may be gone, and CSM takes a limit lowered by it as complete and drops the key from its queue.
+        anchor = ensure_beacon_state()
+        if self.w3.eth.get_block(anchor.execution_block_number)['hash'] != anchor.execution_block_hash:
+            logger.info(
+                {
+                    'msg': 'Top-up planning block was reorged out, skip the call.',
+                    'module_id': module_id,
+                    'block_number': anchor.execution_block_number,
+                }
+            )
+            return PhaseOutcome.SKIPPED
+
         dsm = cast(DepositSecurityModuleContractV6, self.w3.lido.deposit_security_module)
         tx = dsm.top_up_buffered_ether(module_id, request.key_indices, request.operator_ids, request.limits)
         return self._send_top_up(module_id, tx)

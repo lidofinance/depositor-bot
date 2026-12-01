@@ -143,8 +143,19 @@ def test_select_strategy_follows_dsm_version():
     assert isinstance(bot._select_topup_strategy(MODULE_TYPE_CSM), CSM02OptimisticTopUpStrategy)
 
 
+def _planning_state(canonical: bool = True) -> Mock:
+    """Beacon state planned on block 100; the chain still has it unless `canonical` is False."""
+    state = Mock(execution_block_number=100, execution_block_hash=b'\x0a' * 32)
+    return Mock(return_value=state), {'hash': b'\x0a' * 32 if canonical else b'\x0b' * 32}
+
+
 def _optimistic_call(
-    bot: DepositorBot, allocation: int, max_deposits_per_block: int, budget_at_send: int | None = None, limits=(4 * ETH, 0)
+    bot: DepositorBot,
+    allocation: int,
+    max_deposits_per_block: int,
+    budget_at_send: int | None = None,
+    limits=(4 * ETH, 0),
+    canonical: bool = True,
 ):
     sr = bot.w3.lido.staking_router
     sr.get_staking_module_max_deposits_per_block.return_value = max_deposits_per_block
@@ -157,7 +168,9 @@ def _optimistic_call(
     )
     bot.w3.transaction.check.return_value = True
     bot.w3.transaction.send.return_value = True
-    outcome = bot._optimistic_top_up(strategy, 5, '0xm', Wei(allocation), Mock())
+    ensure_beacon_state, block = _planning_state(canonical)
+    bot.w3.eth.get_block.return_value = block
+    outcome = bot._optimistic_top_up(strategy, 5, '0xm', Wei(allocation), ensure_beacon_state)
     return outcome, strategy
 
 
@@ -194,6 +207,18 @@ def test_optimistic_top_up_skips_when_the_budget_shrank_while_planning():
 
     assert outcome is PhaseOutcome.SKIPPED
     bot.w3.lido.deposit_security_module.top_up_buffered_ether.assert_not_called()
+    bot.w3.transaction.send.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('limits', [(4 * ETH, 0), (0, 0)])
+def test_optimistic_top_up_skips_when_the_planning_block_was_reorged_out(limits):
+    """Pending deposits of an orphaned state lower a limit, and CSM would drop the key as complete."""
+    bot = _make_bot()
+    outcome, _strategy = _optimistic_call(bot, allocation=10 * ETH, max_deposits_per_block=1, limits=limits, canonical=False)
+
+    assert outcome is PhaseOutcome.SKIPPED
+    bot.w3.eth.get_block.assert_called_once_with(100)
     bot.w3.transaction.send.assert_not_called()
 
 
@@ -259,7 +284,8 @@ def test_failed_dry_run_is_tx_failed():
     bot.w3.lido.staking_router.get_deposit_allocations.return_value = (0, [10 * ETH], [0])
     strategy = Mock()
     strategy.get_topup_request.return_value = TopUpRequest([TopUpKey(7, 3, b'\x01' * 48, 4 * ETH)])
+    ensure_beacon_state, bot.w3.eth.get_block.return_value = _planning_state()
 
-    assert bot._optimistic_top_up(strategy, 5, '0xm', Wei(10 * ETH), Mock()) is PhaseOutcome.TX_FAILED
+    assert bot._optimistic_top_up(strategy, 5, '0xm', Wei(10 * ETH), ensure_beacon_state) is PhaseOutcome.TX_FAILED
     bot.w3.transaction.send.assert_not_called()
     assert TOPUP_TX_SEND.labels('failure', 5)._value.get() == failures + 1

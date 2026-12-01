@@ -54,6 +54,9 @@ class BeaconStateData:
     raw_state: Any = field(default=None, repr=False)  # decoded BeaconState, retained for proofs/extract
     # GLOAS_FORK_EPOCH the state was decoded with; proofs must pick the same fork spec.
     gloas_fork_epoch: int = FAR_FUTURE_EPOCH
+    # The execution block whose parentBeaconBlockRoot anchors this state.
+    execution_block_number: int = 0
+    execution_block_hash: bytes = b''
 
 
 def _validator_fields(pubkey: bytes, v) -> ValidatorFields:
@@ -135,6 +138,8 @@ def load_raw_beacon_state(w3: Web3, cl: ConsensusClient) -> BeaconStateData:
         all_pubkey_to_index=all_pubkey_to_index,
         raw_state=state,
         gloas_fork_epoch=gloas_fork_epoch,
+        execution_block_number=block['number'],
+        execution_block_hash=bytes(block['hash']),
     )
 
 

@@ -30,6 +30,9 @@ Every call — even one that moves no ETH — resets the DSM-wide distance, so i
 module. The strategies therefore never send an all-zero call, except to flush a full CSM top-up queue. Planning
 reads the Keys API and the beacon state, so right before sending the bot reads the module's budget again and skips
 the call if it shrank below the planned amount: the module would pay less, down to nothing, without reverting.
+It also skips the call if the execution block that anchors the beacon state is no longer canonical: the limits count
+that state's pending deposits, and CSM takes a limit lowered by a reorged-out top-up as complete and drops the key
+from its queue. The calldata has no anchor, so a reorg between this check and inclusion is not covered.
 
 ## Per-key limit
 
