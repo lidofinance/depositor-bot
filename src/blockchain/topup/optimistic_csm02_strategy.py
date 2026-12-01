@@ -12,7 +12,10 @@ key's own headroom), and a key leaves the queue when its allocation equals the c
   at the head, so it must be the last key of the call (anything after it reverts);
 - the walk stops at the first key the bot cannot evaluate, since a later key cannot skip it. A key with an
   incoming consolidation is one of them: the CL cancels the consolidation if its source is slashed, while a
-  limit lowered by that credit would take the key out of the queue for good.
+  limit lowered by that credit would take the key out of the queue for good. So is a key whose limit is lowered
+  by a deposit not yet finalized and that the call would take out of the queue: a reorg can drop the deposit
+  after planning, and the call carries no block anchor. The CL credits a deposit only once its slot is
+  finalized, so the key is funded about two epochs later.
 
 Every call takes the DSM-wide deposit slot, so flush keys ride along with funded ones. A call that only
 flushes is sent just when the queue is full: that is when the queue blocks the module's seed deposits.
@@ -32,7 +35,7 @@ from blockchain.contracts.csm02 import CSM02Contract
 from blockchain.deposit_strategy.gas_price_calculator import GasPriceCalculator
 from blockchain.topup.frontrun import FrontRunChecker, FrontRunVerdict
 from blockchain.topup.key_state import KeyState, extract_key_states
-from blockchain.topup.limits import TOP_UP_STEP_WEI, cl_limit_wei, floor_to_step, module_limit_wei
+from blockchain.topup.limits import TOP_UP_STEP_WEI, cl_limit_wei, finalized_cl_limit_wei, floor_to_step, module_limit_wei
 from blockchain.topup.seed_signatures import SeedSignatures, without_registry_entry
 from blockchain.topup.strategy import OptimisticTopUpStrategy
 from blockchain.topup.types import TopUpKey, TopUpRequest
@@ -171,11 +174,22 @@ def walk_queue(
             )
             break
         limit = 0 if flush else min(cl_limit_wei(state), module_limits[pubkey_hex])
+        funded = floor_to_step(remaining)
+        completes = limit < TOP_UP_STEP_WEI or limit <= funded
+        if not flush and completes and min(finalized_cl_limit_wei(state), module_limits[pubkey_hex]) > limit:
+            logger.info(
+                {
+                    'msg': 'CSM top-up: queued key would leave the queue on unfinalized deposits, stop at it.',
+                    'module_id': module_id,
+                    'pubkey': pubkey_hex,
+                    'limit_wei': limit,
+                }
+            )
+            break
         if limit < TOP_UP_STEP_WEI:
             result.append(TopUpKey(lido_key.index, lido_key.operatorIndex, pubkey, 0))
             continue
 
-        funded = floor_to_step(remaining)
         if funded < TOP_UP_STEP_WEI:
             break
         result.append(TopUpKey(lido_key.index, lido_key.operatorIndex, pubkey, limit))

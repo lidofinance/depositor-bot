@@ -23,7 +23,16 @@ def floor_to_step(amount_wei: int) -> int:
 
 def cl_limit_wei(key: KeyState) -> int:
     """What the key can take before it reaches 2,048 ETH on the CL, counting what is already on its way."""
-    expected_gwei = key.balance + key.pending_deposits_gwei + key.incoming_consolidations
+    return _cl_limit_wei(key, key.pending_deposits_gwei)
+
+
+def finalized_cl_limit_wei(key: KeyState) -> int:
+    """`cl_limit_wei` counting only pending deposits a reorg cannot drop."""
+    return _cl_limit_wei(key, key.finalized_pending_deposits_gwei)
+
+
+def _cl_limit_wei(key: KeyState, pending_gwei: int) -> int:
+    expected_gwei = key.balance + pending_gwei + key.incoming_consolidations
     return floor_to_step((MAX_EFFECTIVE_BALANCE_ELECTRA_GWEI - expected_gwei) * GWEI)
 
 

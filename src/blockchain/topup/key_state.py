@@ -7,7 +7,7 @@ its pending deposits in queue order either way — the front-run check needs tha
 
 from dataclasses import dataclass
 
-from blockchain.beacon_state.constants import FAR_FUTURE_EPOCH
+from blockchain.beacon_state.constants import FAR_FUTURE_EPOCH, SLOTS_PER_EPOCH
 from blockchain.beacon_state.state import BeaconStateData
 
 
@@ -16,6 +16,8 @@ class PendingDeposit:
     withdrawal_credentials: bytes
     amount: int  # gwei
     signature: bytes
+    # Its slot is finalized in the state. The CL credits only such deposits, so a reorg can drop any other.
+    finalized: bool = True
 
 
 @dataclass(frozen=True)
@@ -41,6 +43,10 @@ class KeyState:
     def pending_deposits_gwei(self) -> int:
         return sum(d.amount for d in self.pending_deposits)
 
+    @property
+    def finalized_pending_deposits_gwei(self) -> int:
+        return sum(d.amount for d in self.pending_deposits if d.finalized)
+
 
 def extract_key_states(raw: BeaconStateData, pubkeys: set[bytes]) -> dict[bytes, KeyState]:
     """Per-key slice of a state read by `load_raw_beacon_state`.
@@ -49,6 +55,7 @@ def extract_key_states(raw: BeaconStateData, pubkeys: set[bytes]) -> dict[bytes,
     seed deposit yet, so nothing about it can be checked.
     """
     state = raw.raw_state
+    finalized_slot = int(state.finalized_checkpoint.epoch) * SLOTS_PER_EPOCH
 
     pending: dict[bytes, list[PendingDeposit]] = {}
     for pd in state.pending_deposits:
@@ -59,6 +66,7 @@ def extract_key_states(raw: BeaconStateData, pubkeys: set[bytes]) -> dict[bytes,
                     withdrawal_credentials=bytes(pd.withdrawal_credentials),
                     amount=int(pd.amount),
                     signature=bytes(pd.signature),
+                    finalized=int(pd.slot) <= finalized_slot,
                 )
             )
 

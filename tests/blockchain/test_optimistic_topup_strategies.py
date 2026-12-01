@@ -103,6 +103,31 @@ def test_csm_stops_at_a_key_with_an_incoming_consolidation(incoming_eth):
     assert _walk([waiting, _state(_pk(2), 32)], allocation_eth=4000) == []
 
 
+def _unfinalized_top_up(balance_eth: int, top_up_eth: int) -> KeyState:
+    """A key whose partial top-up is pending and not finalized: a reorg can still drop it."""
+    return replace(_state(_pk(1), balance_eth), pending_deposits=(PendingDeposit(WC, top_up_eth * GWEI, b'', finalized=False),))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(('balance_eth', 'allocation_eth'), [(1000, 960), (1248, 960)], ids=['full limit funded', 'flushed as full'])
+def test_csm_stops_at_a_key_that_would_leave_the_queue_on_unfinalized_deposits(balance_eth, allocation_eth):
+    """The module does not track the top-up (it was reorged out): the lowered limit would take the key out for good."""
+    key = _unfinalized_top_up(balance_eth, 800)
+    assert _walk([key, _state(_pk(2), 32)], allocation_eth=allocation_eth, module_limits_eth={_pk(1): 1048}) == []
+
+
+@pytest.mark.unit
+def test_csm_partial_top_up_on_unfinalized_deposits_keeps_the_key():
+    """Funded below its limit, the key stays at the head whatever its pending deposits."""
+    assert _walk([_unfinalized_top_up(1000, 800)], allocation_eth=100, module_limits_eth={_pk(1): 1048}) == [(0, 248)]
+
+
+@pytest.mark.unit
+def test_csm_unfinalized_deposits_the_module_tracks_do_not_hold_the_key():
+    """The module already counts the top-up, so its own cap gives the same limit: nothing depends on finality."""
+    assert _walk([_unfinalized_top_up(1000, 800)], allocation_eth=960, module_limits_eth={_pk(1): 248}) == [(0, 248)]
+
+
 @pytest.mark.unit
 def test_csm_flush_keys_ride_along_with_funded_ones():
     states = [_state(_pk(1), 100, slashed=True), _state(_pk(2), 100, exiting=True), _state(_pk(3), 2047), _state(_pk(4), 2000)]

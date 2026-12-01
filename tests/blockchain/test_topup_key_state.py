@@ -23,8 +23,11 @@ def _validator(pubkey: bytes, effective_balance: int, slashed: bool = False, exi
     )
 
 
-def _pending(pubkey: bytes, amount: int, signature: bytes = b'\x00' * 96):
-    return SimpleNamespace(pubkey=pubkey, withdrawal_credentials=WC, amount=amount, signature=signature)
+def _pending(pubkey: bytes, amount: int, signature: bytes = b'\x00' * 96, slot: int = 0):
+    return SimpleNamespace(pubkey=pubkey, withdrawal_credentials=WC, amount=amount, signature=signature, slot=slot)
+
+
+FINALIZED = SimpleNamespace(epoch=1)  # finalized slot 32
 
 
 def _raw(state) -> BeaconStateData:
@@ -53,9 +56,10 @@ def test_extract_key_states():
         pending_deposits=[
             _pending(PK_PENDING, 32 * 10**9, b'\x01' * 96),
             _pending(PK_ACTIVE, 2 * 10**9),
-            _pending(PK_PENDING, 4 * 10**9, b'\x02' * 96),
+            _pending(PK_PENDING, 4 * 10**9, b'\x02' * 96, slot=33),
         ],
         pending_consolidations=[SimpleNamespace(source_index=1, target_index=0)],
+        finalized_checkpoint=FINALIZED,
     )
 
     result = extract_key_states(_raw(state), {PK_ACTIVE, PK_PENDING, PK_UNSEEN})
@@ -78,6 +82,9 @@ def test_extract_key_states():
     # queue order is kept: the front-run check needs the first valid deposit
     assert [d.signature for d in pending.pending_deposits] == [b'\x01' * 96, b'\x02' * 96]
     assert pending.pending_deposits_gwei == 36 * 10**9
+    # the deposit after the finalized slot can still be reorged out
+    assert [d.finalized for d in pending.pending_deposits] == [True, False]
+    assert pending.finalized_pending_deposits_gwei == 32 * 10**9
 
 
 @pytest.mark.unit
@@ -88,5 +95,6 @@ def test_slashed_consolidation_source_moves_nothing():
         balances=[32 * 10**9, 2048 * 10**9],
         pending_deposits=[],
         pending_consolidations=[SimpleNamespace(source_index=1, target_index=0)],
+        finalized_checkpoint=FINALIZED,
     )
     assert extract_key_states(_raw(state), {PK_ACTIVE})[PK_ACTIVE].incoming_consolidations == 0

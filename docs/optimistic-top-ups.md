@@ -32,7 +32,8 @@ reads the Keys API and the beacon state, so right before sending the bot reads t
 the call if it shrank below the planned amount: the module would pay less, down to nothing, without reverting.
 It also skips the call if the execution block that anchors the beacon state is no longer canonical: the limits count
 that state's pending deposits, and CSM takes a limit lowered by a reorged-out top-up as complete and drops the key
-from its queue. The calldata has no anchor, so a reorg between this check and inclusion is not covered.
+from its queue. The calldata has no anchor, so a reorg between this check and inclusion is not covered by it; for
+CSM, where that reorg would cost the key its queue position, the walk below covers it.
 
 ## Per-key limit
 
@@ -55,6 +56,13 @@ next keys. CMv2 needs no such step, since its operator allocation already leaves
 An incoming consolidation counts against the limit, except from a slashed source: the CL drops it then. A source
 can still be slashed later, so CSM stops its walk at a key with incoming consolidation credit instead of taking it
 out of the queue on that credit; anyone can consolidate a validator into a Lido key.
+
+For the same reason CSM stops at a key that the call would take out of the queue (zero limit, or a limit the budget
+covers) when counting only finalized pending deposits would give it a higher limit. The CL credits a deposit only once
+its slot is finalized, and until then a reorg can drop it after the bot planned on it. A deposit the module already
+tracks lowers the module's own cap as well, so a normal follow-up top-up is held only when rewards push the CL limit
+below the module's; the key is then funded about two epochs later. A partial top-up keeps the key at the head, so it
+is sent either way.
 
 ## Front-run check
 
