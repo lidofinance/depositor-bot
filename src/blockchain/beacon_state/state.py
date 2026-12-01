@@ -16,6 +16,7 @@ from typing import Any, NamedTuple
 from web3.types import BlockData
 
 from blockchain.beacon_state.constants import FAR_FUTURE_EPOCH
+from blockchain.beacon_state.proofs import build_beacon_block_header
 from blockchain.beacon_state.specs import get_spec
 from blockchain.typings import Web3
 from providers.consensus import ConsensusClient
@@ -98,6 +99,11 @@ def load_raw_beacon_state(w3: Web3, cl: ConsensusClient) -> BeaconStateData:
     # network it is pointed at without a redeploy.
     gloas_fork_epoch = cl.get_gloas_fork_epoch()
     spec = get_spec(slot, gloas_fork_epoch)
+
+    # The CL must answer for the block the execution chain commits to (EIP-4788), not any other block.
+    beacon_block_root = bytes(build_beacon_block_header(spec, header).hash_tree_root())
+    if beacon_block_root != parent_beacon_block_root:
+        raise ValueError(f'beacon_block_root mismatch: computed=0x{beacon_block_root.hex()}, expected=0x{parent_beacon_block_root.hex()}')
 
     # State SSZ
     ssz_bytes = cl.get_beacon_state_ssz(slot)
