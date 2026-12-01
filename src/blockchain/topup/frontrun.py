@@ -39,7 +39,8 @@ class FrontRunChecker:
     def __init__(self, genesis_fork_version: Callable[[], bytes]):
         # Read lazily: the domain is needed only for keys with no registry entry yet.
         self._genesis_fork_version = genesis_fork_version
-        # The first valid deposit of a key never changes, so a confirmed key stays confirmed.
+        # Keys whose registry entry carries the module's credentials: the entry is final, the verdict too.
+        # A verdict from `pending_deposits` is not cached — the head state it came from can still be reorged.
         self._confirmed: set[tuple[bytes, bytes]] = set()
 
     @cached_property
@@ -53,7 +54,7 @@ class FrontRunChecker:
             return FrontRunVerdict.OK
 
         verdict = self._evaluate(key, withdrawal_credentials)
-        if verdict is FrontRunVerdict.OK:
+        if verdict is FrontRunVerdict.OK and key.in_registry:
             self._confirmed.add((key.pubkey, withdrawal_credentials))
         return verdict
 

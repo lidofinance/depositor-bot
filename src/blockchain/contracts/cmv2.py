@@ -51,3 +51,20 @@ class CMV2Contract(ContractInterface):
             }
         )
         return response
+
+    def get_signing_keys(
+        self,
+        node_operator_id: int,
+        start_index: int,
+        keys_count: int,
+        block_identifier: BlockIdentifier = 'latest',
+    ) -> bytes:
+        """Concatenated 48-byte pubkeys stored by the module for keys [start_index, start_index + keys_count) of an operator."""
+        response = self.functions.getSigningKeys(node_operator_id, start_index, keys_count).call(block_identifier=block_identifier)
+        logger.info(
+            {
+                'msg': f'Call `getSigningKeys({node_operator_id}, {start_index}, {keys_count})`.',
+                'block_identifier': repr(block_identifier),
+            }
+        )
+        return bytes(response)

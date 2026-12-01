@@ -8,7 +8,9 @@ be active — the top-up can follow the seed deposit after the block distance.
 The switch is driven by the on-chain DSM version (`LidoContracts.optimistic_top_up_active()`), never a flag.
 Below v6 the TopUpGateway path is unchanged. LidoLocator loses `topUpGateway()` in the same upgrade, so from
 v6 the gateway is not loaded at all. Contracts are bound at startup, so the bot needs a restart after the vote
-that switches the DSM — as for any DSM address change.
+that switches the DSM — as for any DSM address change. Without it every cycle fails in the old top-up path (the
+new StakingRouter has no `getMaxTopUpPerBlockGwei`); the executor swallows the error, so the healthcheck stays
+green while nothing is deposited.
 
 ## What changes for the bot
 
@@ -48,6 +50,13 @@ one data path's bug does not hide a front-run in the other:
 - a key without one: the first entry in `pending_deposits` with a valid BLS signature decides, as in
   `apply_pending_deposit`. The domain uses the network's `GENESIS_FORK_VERSION` from the CL.
 
+The check covers every deposited key of the module (Keys API `used` keys), not only this cycle's candidates,
+so the alarm does not clear while a front-run key sits at an operator or queue position that gets no budget.
 Any front-run key stops top-ups to the whole module and sets `topup_front_run_detected{module_id} = 1` — alert
 on it. A key with no valid deposit on the CL yet is skipped (`front_run_unconfirmed`) and retried next cycle.
-Confirmed keys are cached in memory: the first valid deposit of a key never changes.
+Only verdicts from a registry entry are cached in memory; a verdict from `pending_deposits` comes from the head
+state, which can be reorged, so it is re-evaluated every cycle.
+
+The checks run on Keys API pubkeys, and the guardians read the same Keys API. CMv2 funds the pubkey it stores at
+`(operator, index)`, so before sending the bot compares the selected keys with `getSigningKeys` and drops the
+module on a mismatch. CSM needs no such step: its queue pubkeys come from the module itself.

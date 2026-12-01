@@ -18,6 +18,7 @@ import time
 from collections.abc import Callable
 from typing import cast
 
+from eth_typing import HexStr
 from web3.types import Wei
 
 from blockchain.beacon_state.state import BeaconStateData
@@ -68,13 +69,15 @@ class CSM02OptimisticTopUpStrategy(OptimisticTopUpStrategy):
             logger.info({'msg': 'CSM top-up: no budget and queue not full — nothing to unblock, skip.', 'module_id': module_id})
             return None
 
-        key_states = extract_key_states(ensure_beacon_state(), set(queue))
+        lido_keys = {k.key: k for k in keys_api.get_module_used_keys(module_id)}
+        # LIP-44: the front-run check covers every deposited key of the module, not only the queue head.
+        pubkeys = {Web3.to_bytes(hexstr=HexStr(k)) for k in lido_keys} | set(queue)
+        key_states = extract_key_states(ensure_beacon_state(), pubkeys)
         withdrawal_credentials = self.w3.lido.staking_router.get_staking_module_withdrawal_credentials(module_id)
         verdicts = self._front_run.check_module(module_id, withdrawal_credentials, key_states.values())
         if verdicts is None:
             return None
 
-        lido_keys = {k.key: k for k in keys_api.get_module_used_keys(module_id)}
         keys = walk_queue(queue, key_states, verdicts, lido_keys, module_allocation, module_id)
 
         if not keys or (all(k.limit == 0 for k in keys) and not queue_full):

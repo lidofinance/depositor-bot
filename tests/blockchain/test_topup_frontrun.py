@@ -83,16 +83,39 @@ def test_no_valid_deposit_is_unconfirmed(checker):
 
 
 @pytest.mark.unit
-def test_confirmed_key_is_not_verified_again():
-    genesis_fork_version = Mock(return_value=HOODI_GENESIS_FORK_VERSION)
-    checker = FrontRunChecker(genesis_fork_version)
-    key = _pending_key(_deposit(LIDO_WC))
+def test_registry_verdict_is_cached():
+    checker = FrontRunChecker(lambda: HOODI_GENESIS_FORK_VERSION)
+    key = _registry_key(LIDO_WC)
     checker.check(key, LIDO_WC)
-    checker._is_valid_signature = Mock()
+    checker._evaluate = Mock()
 
     assert checker.check(key, LIDO_WC) is FrontRunVerdict.OK
-    checker._is_valid_signature.assert_not_called()
-    genesis_fork_version.assert_called_once()
+    checker._evaluate.assert_not_called()
+
+
+@pytest.mark.unit
+def test_pending_verdict_is_not_cached(checker):
+    """The head state can be reorged: the foreign deposit may come first on the new branch."""
+    assert checker.check(_pending_key(_deposit(LIDO_WC)), LIDO_WC) is FrontRunVerdict.OK
+    reorged = _pending_key(_deposit(ATTACKER_WC), _deposit(LIDO_WC))
+    assert checker.check(reorged, LIDO_WC) is FrontRunVerdict.FRONT_RUN
+
+
+# CSM 0x02 seed deposit on Hoodi, block 4094756: the deposit contract's DepositEvent.
+HOODI_SEED_PUBKEY = bytes.fromhex('8a6452ab848b727196d10c4645ec3bb839d3ade56c67189bcdb80b6113797724155666276b9acbbcfe85c92c14dfeda6')
+HOODI_CSM_WC = bytes.fromhex('0200000000000000000000004473dcddbf77679a643bdb654dbd86d67f8d32f2')
+HOODI_SEED_SIGNATURE = bytes.fromhex(
+    '8b3997cb581fcdd58d3e28965d4a6b7dee311e8ef3a5a578fdcef4015fd40b0f95b2e828e825679bce3c5cd052e3537e'
+    '0108243a094a170532037594666c170f7c1c40d3197d955aa3f544a5700e5b5ae7eae5ff15ff02b4407399ebbe381e51'
+)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(('fork_version', 'expected'), [(HOODI_GENESIS_FORK_VERSION, True), (b'\x00' * 4, False)])
+def test_real_hoodi_seed_deposit_signature(fork_version, expected):
+    """Known answer from the chain, not from this module's own signing code."""
+    checker = FrontRunChecker(lambda: fork_version)
+    assert checker._is_valid_signature(HOODI_SEED_PUBKEY, HOODI_CSM_WC, SEED_GWEI, HOODI_SEED_SIGNATURE) is expected
 
 
 @pytest.mark.unit

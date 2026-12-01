@@ -17,7 +17,7 @@ from blockchain.beacon_state.state import BeaconStateData
 from blockchain.consolidation.indexer import ConsolidationIndexer
 from blockchain.contracts.cmv2 import CMV2Contract
 from blockchain.deposit_strategy.gas_price_calculator import GasPriceCalculator
-from blockchain.topup.cmv2_strategy import TopUpExclusionReason, _collect_pubkeys, _distribute, _log_excluded_key
+from blockchain.topup.cmv2_strategy import TopUpExclusionReason, _distribute, _log_excluded_key
 from blockchain.topup.frontrun import FrontRunChecker, FrontRunVerdict
 from blockchain.topup.key_state import KeyState, extract_key_states
 from blockchain.topup.limits import TOP_UP_STEP_WEI, cl_limit_wei, floor_to_step, module_limit_wei
@@ -25,9 +25,11 @@ from blockchain.topup.strategy import OptimisticTopUpStrategy
 from blockchain.topup.types import TopUpKey, TopUpRequest
 from blockchain.typings import Web3
 from metrics.metrics import TOPUP_CANDIDATES_LAST_RUN_TIMESTAMP, TOPUP_CANDIDATES_SELECTED, TOPUP_CONSOLIDATION_FILTERED
-from providers.keys_api import KeysAPIClient, LidoKey
+from providers.keys_api import KeysAPIClient, LidoKey, group_keys_by_operator
 
 logger = logging.getLogger(__name__)
+
+PUBKEY_LENGTH = 48
 
 
 class CMv2OptimisticTopUpStrategy(OptimisticTopUpStrategy):
@@ -57,7 +59,8 @@ class CMv2OptimisticTopUpStrategy(OptimisticTopUpStrategy):
             return None
         logger.info({'msg': 'CMv2 operator allocations.', 'module_id': module_id, 'operators': allocation_by_operator})
 
-        keys_by_operator = keys_api.get_module_operator_used_keys(module_id, list(allocation_by_operator))
+        all_keys = keys_api.get_module_used_keys(module_id)
+        keys_by_operator = group_keys_by_operator(all_keys, list(allocation_by_operator))
 
         try:
             finalized = consolidation_indexer.sync_base_to_finalized()
@@ -65,7 +68,8 @@ class CMv2OptimisticTopUpStrategy(OptimisticTopUpStrategy):
             logger.error({'msg': 'Consolidation base sync failed — skip top-up.', 'module_id': module_id, 'err': repr(e)})
             return None
 
-        key_states = extract_key_states(ensure_beacon_state(), _collect_pubkeys(keys_by_operator))
+        # LIP-44: the front-run check covers every deposited key of the module, not only this cycle's candidates.
+        key_states = extract_key_states(ensure_beacon_state(), {Web3.to_bytes(hexstr=HexStr(k.key)) for k in all_keys})
 
         try:
             pending_consolidation = consolidation_indexer.get_filter_set(finalized + 1, self.w3.eth.block_number)
@@ -104,6 +108,9 @@ class CMv2OptimisticTopUpStrategy(OptimisticTopUpStrategy):
         _report_selected(module_id, len(keys), consolidation_filtered)
         if not keys:
             logger.info({'msg': 'No eligible top-up keys.', 'module_id': module_id})
+            return None
+        if not _match_module_keys(cmv2, keys, module_id):
+            _report_selected(module_id, 0, consolidation_filtered)
             return None
         total_wei = sum(k.limit for k in keys)
         logger.info({'msg': 'CMv2 top-up keys selected.', 'module_id': module_id, 'count': len(keys), 'total_wei': total_wei})
@@ -157,6 +164,38 @@ def _cap_by_module(cmv2: CMV2Contract, operator_id: int, keys: list[TopUpKey], m
         k.limit = limit
         kept.append(k)
     return kept
+
+
+def _match_module_keys(cmv2: CMV2Contract, keys: list[TopUpKey], module_id: int) -> bool:
+    """The module funds the pubkey it stores at (operator, index); the checks above ran on the Keys API one.
+
+    Guardians read the same Keys API, so a wrong pubkey there would pass both checks unless it is compared
+    with the module storage. One read per operator over its index range.
+    """
+    by_operator: dict[int, list[TopUpKey]] = {}
+    for k in keys:
+        by_operator.setdefault(k.operator_id, []).append(k)
+
+    for operator_id, op_keys in by_operator.items():
+        start = min(k.key_index for k in op_keys)
+        count = max(k.key_index for k in op_keys) - start + 1
+        stored = cmv2.get_signing_keys(operator_id, start, count)
+        mismatched = [k for k in op_keys if _pubkey_at(stored, k.key_index - start) != k.pubkey]
+        if mismatched:
+            logger.error(
+                {
+                    'msg': 'Keys API pubkey differs from the module storage. Module top-ups stopped.',
+                    'module_id': module_id,
+                    'operator_id': operator_id,
+                    'keys': [{'index': k.key_index, 'keys_api_pubkey': '0x' + k.pubkey.hex()} for k in mismatched],
+                }
+            )
+            return False
+    return True
+
+
+def _pubkey_at(concatenated: bytes, position: int) -> bytes:
+    return concatenated[position * PUBKEY_LENGTH : (position + 1) * PUBKEY_LENGTH]
 
 
 def _take_up_to_allocation(keys: list[TopUpKey], allocation_wei: int, module_id: int) -> list[TopUpKey]:
