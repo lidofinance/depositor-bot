@@ -7,10 +7,12 @@ import pytest
 from web3.types import Wei
 
 import variables
+from blockchain.contracts.staking_router import MODULE_TYPE_CMV2, MODULE_TYPE_CSM
 from blockchain.topup.optimistic_cmv2_strategy import CMv2OptimisticTopUpStrategy
 from blockchain.topup.optimistic_csm02_strategy import CSM02OptimisticTopUpStrategy
 from blockchain.topup.types import TopUpKey, TopUpRequest
 from bots.depositor import DepositorBot, ModuleCandidate, Phase, PhaseOutcome, TopUpPath
+from metrics.metrics import TOPUP_EXECUTION_PATH, TOPUP_GATEWAY_PAUSED, TOPUP_TX_SEND
 
 BOT = '0xB07B07B07B07B07B07B07B07B07B07B07B07B07B'
 DELEGATION = '0xDe1e9a710000000000000000000000000000BEEF'
@@ -18,13 +20,20 @@ OTHER = '0x0000000000000000000000000000000000000Bad'
 ETH = 10**18
 
 
-def _make_bot(depositor: str = BOT, delegation: Mock | None = None) -> DepositorBot:
+def _make_bot(depositor: str = BOT, delegation: Mock | None = None, optimistic: bool = True) -> DepositorBot:
     w3 = MagicMock()
-    w3.lido.optimistic_top_up_active.return_value = True
+    w3.lido.optimistic_top_up_active.return_value = optimistic
+    if optimistic:
+        # LidoLocator has no topUpGateway() from v6, so LidoContracts holds none: any access must fail here too.
+        del w3.lido.topup_gateway
     w3.lido.delegation = delegation
     w3.lido.deposit_security_module.get_top_up_depositor.return_value = depositor
     with mock.patch.object(DepositorBot, '_build_consolidation_indexer', return_value=MagicMock()):
         return DepositorBot(w3, MagicMock(), MagicMock(), MagicMock(), MagicMock(), MagicMock(), MagicMock())
+
+
+def _execution_path() -> str:
+    return next(smp.labels['depositor_bot_topup_execution_path'] for m in TOPUP_EXECUTION_PATH.collect() for smp in m.samples if smp.value)
 
 
 def _delegation(delegate: str = BOT, terminated: bool = False) -> Mock:
@@ -60,7 +69,6 @@ def account(monkeypatch):
 def test_path_follows_the_dsm_top_up_depositor(depositor, delegation, expected):
     bot = _make_bot(depositor, delegation)
     assert bot._resolve_topup_path() is expected
-    bot.w3.lido.topup_gateway.top_up_role.assert_not_called()
 
 
 @pytest.mark.unit
@@ -109,7 +117,8 @@ def test_dsm_pause_gates_top_ups(monkeypatch, paused):
     bot._execute_actual(1)
 
     assert bot._phase_full_and_topup.call_args.args[5] is (not paused)  # top_up_enabled
-    bot.w3.lido.topup_gateway.is_paused.assert_not_called()
+    assert TOPUP_GATEWAY_PAUSED._value.get() == 0
+    assert _execution_path() == 'direct'
 
 
 @pytest.mark.unit
@@ -122,7 +131,6 @@ def test_top_up_waits_for_the_dsm_wide_deposit_distance(passed, outcome):
 
     assert bot._try_top_up(candidate, Phase.B, Mock()) is outcome
     bot.w3.lido.deposit_security_module.is_min_deposit_distance_passed.assert_called_once_with(5)
-    bot.w3.lido.topup_gateway.is_block_distance_passed.assert_not_called()
 
 
 # ─── tx ──────────────────────────────────────────────────────────────────────
@@ -131,8 +139,6 @@ def test_top_up_waits_for_the_dsm_wide_deposit_distance(passed, outcome):
 @pytest.mark.unit
 def test_select_strategy_follows_dsm_version():
     bot = _make_bot()
-    from blockchain.contracts.staking_router import MODULE_TYPE_CMV2, MODULE_TYPE_CSM
-
     assert isinstance(bot._select_topup_strategy(MODULE_TYPE_CMV2), CMv2OptimisticTopUpStrategy)
     assert isinstance(bot._select_topup_strategy(MODULE_TYPE_CSM), CSM02OptimisticTopUpStrategy)
 
@@ -209,3 +215,51 @@ def test_flush_only_call_needs_no_budget():
 
     assert outcome is PhaseOutcome.SENT
     bot.w3.lido.staking_router.get_deposit_allocations.assert_not_called()
+
+
+@pytest.mark.unit
+def test_below_v6_the_dsm_top_up_depositor_is_never_read():
+    """DSM v5 has no getTopUpDepositor(): the gateway's TOP_UP_ROLE decides."""
+    bot = _make_bot(optimistic=False)
+    bot.w3.lido.topup_gateway.has_role.return_value = True
+
+    assert bot._resolve_topup_path() is TopUpPath.DIRECT
+    bot.w3.lido.deposit_security_module.get_top_up_depositor.assert_not_called()
+
+
+@pytest.mark.unit
+def test_v6_module_goes_to_the_optimistic_strategy():
+    bot = _make_bot()
+    bot.w3.lido.staking_module.return_value.get_type.return_value = MODULE_TYPE_CMV2
+    bot._cmv2_optimistic_strategy.is_gas_price_ok = Mock(return_value=True)
+    bot._optimistic_top_up = Mock(return_value=PhaseOutcome.SENT)
+
+    assert bot._top_up_to_module(5, '0xm', Wei(ETH), Mock()) is PhaseOutcome.SENT
+    assert bot._optimistic_top_up.call_args.args[0] is bot._cmv2_optimistic_strategy
+
+
+@pytest.mark.unit
+def test_no_request_skips_the_module():
+    bot = _make_bot()
+    bot.w3.lido.staking_router.get_staking_module_max_deposits_per_block.return_value = 1
+    strategy = Mock()
+    strategy.get_topup_request.return_value = None
+
+    assert bot._optimistic_top_up(strategy, 5, '0xm', Wei(10 * ETH), Mock()) is PhaseOutcome.SKIPPED
+    bot.w3.lido.deposit_security_module.top_up_buffered_ether.assert_not_called()
+
+
+@pytest.mark.unit
+def test_failed_dry_run_is_tx_failed():
+    bot = _make_bot()
+    failures = TOPUP_TX_SEND.labels('failure', 5)._value.get()
+    bot.w3.transaction.check.return_value = False
+    bot.w3.lido.staking_router.get_staking_module_max_deposits_per_block.return_value = 1
+    bot.w3.lido.staking_router.get_staking_module_ids.return_value = [5]
+    bot.w3.lido.staking_router.get_deposit_allocations.return_value = (0, [10 * ETH], [0])
+    strategy = Mock()
+    strategy.get_topup_request.return_value = TopUpRequest([TopUpKey(7, 3, b'\x01' * 48, 4 * ETH)])
+
+    assert bot._optimistic_top_up(strategy, 5, '0xm', Wei(10 * ETH), Mock()) is PhaseOutcome.TX_FAILED
+    bot.w3.transaction.send.assert_not_called()
+    assert TOPUP_TX_SEND.labels('failure', 5)._value.get() == failures + 1
