@@ -12,10 +12,15 @@ data path does not hide a front-run in the other:
 - otherwise the seed deposit still waits in `pending_deposits`: the first entry there with a valid
   signature will create the validator (`apply_pending_deposit`), so its credentials are the answer.
   Invalid-signature entries are skipped by the CL and therefore here too.
+
+LIP-44 also asks to verify Lido's own seed deposit: a top-up carries no valid signature, so with an invalid
+seed the CL drops the seed and every top-up to the key, and a later valid deposit with foreign credentials
+would collect them. The seed signature is the one the module stores for the key (Keys API
+`depositSignature`), checked against the module's credentials and 32 ETH.
 """
 
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from enum import StrEnum
 from functools import cached_property
 
@@ -28,11 +33,17 @@ from metrics.metrics import TOPUP_FRONT_RUN_DETECTED
 
 logger = logging.getLogger(__name__)
 
+SEED_DEPOSIT_GWEI = 32 * 10**9
+
 
 class FrontRunVerdict(StrEnum):
     OK = 'ok'  # first valid deposit carries the module's credentials
     FRONT_RUN = 'front_run'  # first valid deposit carries foreign credentials
     UNCONFIRMED = 'unconfirmed'  # no valid deposit seen on the CL yet
+    INVALID_SEED_SIGNATURE = 'invalid_seed_signature'  # Lido's seed deposit fails BLS: the CL drops it and the top-ups
+
+
+_FAILED = (FrontRunVerdict.FRONT_RUN, FrontRunVerdict.INVALID_SEED_SIGNATURE)
 
 
 class FrontRunChecker:
@@ -42,6 +53,8 @@ class FrontRunChecker:
         # Keys whose registry entry carries the module's credentials: the entry is final, the verdict too.
         # A verdict from `pending_deposits` is not cached — the head state it came from can still be reorged.
         self._confirmed: set[tuple[bytes, bytes]] = set()
+        # Seed signature validity is a pure function of its inputs.
+        self._seed_valid: dict[tuple[bytes, bytes, bytes], bool] = {}
 
     @cached_property
     def _deposit_domain(self) -> spec.Domain:
@@ -58,21 +71,44 @@ class FrontRunChecker:
             self._confirmed.add((key.pubkey, withdrawal_credentials))
         return verdict
 
-    def check_module(self, module_id: int, withdrawal_credentials: bytes, keys: Iterable[KeyState]) -> dict[bytes, FrontRunVerdict] | None:
-        """Verdict per key, or None when any key of the module was front-run — the module then gets no top-up."""
-        verdicts = {key.pubkey: self.check(key, withdrawal_credentials) for key in keys}
-        front_run = [pubkey for pubkey, verdict in verdicts.items() if verdict is FrontRunVerdict.FRONT_RUN]
-        TOPUP_FRONT_RUN_DETECTED.labels(module_id).set(int(bool(front_run)))
-        if front_run:
+    def check_module(
+        self,
+        module_id: int,
+        withdrawal_credentials: bytes,
+        keys: Iterable[KeyState],
+        seed_signatures: Mapping[bytes, bytes],
+    ) -> dict[bytes, FrontRunVerdict] | None:
+        """Verdict per key, or None when any deposited key of the module fails the check — the module then gets no top-up.
+
+        `seed_signatures` holds every deposited key of the module, also the ones the CL does not show yet: a seed
+        with an invalid signature may already be dropped. Keys with a registry entry skip the seed check, since
+        the entry and its credentials already decide where a top-up goes.
+        """
+        states = {key.pubkey: key for key in keys}
+        verdicts = {pubkey: self.check(key, withdrawal_credentials) for pubkey, key in states.items()}
+        for pubkey, signature in seed_signatures.items():
+            state = states.get(pubkey)
+            if (state is None or not state.in_registry) and not self._is_valid_seed(pubkey, withdrawal_credentials, signature):
+                verdicts[pubkey] = FrontRunVerdict.INVALID_SEED_SIGNATURE
+
+        failed = {pubkey: verdict for pubkey, verdict in verdicts.items() if verdict in _FAILED}
+        TOPUP_FRONT_RUN_DETECTED.labels(module_id).set(int(bool(failed)))
+        if failed:
             logger.error(
                 {
-                    'msg': 'Front-run detected: first valid deposit has foreign withdrawal credentials. Module top-ups stopped.',
+                    'msg': 'Front-run check failed. Module top-ups stopped.',
                     'module_id': module_id,
-                    'pubkeys': ['0x' + p.hex() for p in front_run],
+                    'keys': [{'pubkey': '0x' + p.hex(), 'reason': v} for p, v in failed.items()],
                 }
             )
             return None
         return verdicts
+
+    def _is_valid_seed(self, pubkey: bytes, withdrawal_credentials: bytes, signature: bytes) -> bool:
+        cache_key = (pubkey, withdrawal_credentials, signature)
+        if cache_key not in self._seed_valid:
+            self._seed_valid[cache_key] = self._is_valid_signature(pubkey, withdrawal_credentials, SEED_DEPOSIT_GWEI, signature)
+        return self._seed_valid[cache_key]
 
     def _evaluate(self, key: KeyState, withdrawal_credentials: bytes) -> FrontRunVerdict:
         if key.withdrawal_credentials is not None:

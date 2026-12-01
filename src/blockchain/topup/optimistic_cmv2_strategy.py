@@ -25,7 +25,7 @@ from blockchain.topup.strategy import OptimisticTopUpStrategy
 from blockchain.topup.types import TopUpKey, TopUpRequest
 from blockchain.typings import Web3
 from metrics.metrics import TOPUP_CANDIDATES_LAST_RUN_TIMESTAMP, TOPUP_CANDIDATES_SELECTED, TOPUP_CONSOLIDATION_FILTERED
-from providers.keys_api import KeysAPIClient, LidoKey, group_keys_by_operator
+from providers.keys_api import KeysAPIClient, LidoKey, group_keys_by_operator, seed_signatures
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +78,7 @@ class CMv2OptimisticTopUpStrategy(OptimisticTopUpStrategy):
             return None
 
         withdrawal_credentials = self.w3.lido.staking_router.get_staking_module_withdrawal_credentials(module_id)
-        verdicts = self._front_run.check_module(module_id, withdrawal_credentials, key_states.values())
+        verdicts = self._front_run.check_module(module_id, withdrawal_credentials, key_states.values(), seed_signatures(all_keys))
         if verdicts is None:
             _report_selected(module_id, 0, 0)
             return None

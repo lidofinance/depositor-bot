@@ -121,9 +121,48 @@ def test_real_hoodi_seed_deposit_signature(fork_version, expected):
 @pytest.mark.unit
 def test_check_module_stops_the_module_on_any_front_run(checker):
     front_run = _registry_key(ATTACKER_WC)
-    assert checker.check_module(11, LIDO_WC, [front_run]) is None
+    assert checker.check_module(11, LIDO_WC, [front_run], {}) is None
     assert TOPUP_FRONT_RUN_DETECTED.labels(11)._value.get() == 1
 
-    verdicts = checker.check_module(11, LIDO_WC, [_registry_key(LIDO_WC)])
+    verdicts = checker.check_module(11, LIDO_WC, [_registry_key(LIDO_WC)], {})
     assert verdicts == {PUBKEY: FrontRunVerdict.OK}
     assert TOPUP_FRONT_RUN_DETECTED.labels(11)._value.get() == 0
+
+
+@pytest.mark.unit
+def test_invalid_seed_signature_of_a_pending_key_stops_the_module(checker):
+    """LIP-44: with an invalid seed the CL drops the seed and every top-up to the key."""
+    pending = _pending_key(_deposit(LIDO_WC, signature=b'\x00' * 96))
+    assert checker.check_module(12, LIDO_WC, [pending], {PUBKEY: b'\x00' * 96}) is None
+    assert TOPUP_FRONT_RUN_DETECTED.labels(12)._value.get() == 1
+
+
+@pytest.mark.unit
+def test_invalid_seed_signature_of_a_key_the_cl_no_longer_shows_stops_the_module(checker):
+    """The CL already dropped the seed: the key has no registry entry and no pending deposit."""
+    assert checker.check_module(13, LIDO_WC, [], {PUBKEY: _sign(ATTACKER_WC, SEED_GWEI)}) is None
+
+
+@pytest.mark.unit
+def test_valid_seed_signature_passes(checker):
+    pending = _pending_key(_deposit(LIDO_WC))
+    verdicts = checker.check_module(14, LIDO_WC, [pending], {PUBKEY: _sign(LIDO_WC, SEED_GWEI)})
+    assert verdicts == {PUBKEY: FrontRunVerdict.OK}
+
+
+@pytest.mark.unit
+def test_seed_signature_of_a_registry_key_is_not_checked(checker):
+    """The registry entry already fixes the credentials a top-up goes to."""
+    verdicts = checker.check_module(15, LIDO_WC, [_registry_key(LIDO_WC)], {PUBKEY: b'\x00' * 96})
+    assert verdicts == {PUBKEY: FrontRunVerdict.OK}
+
+
+@pytest.mark.unit
+def test_seed_signature_is_verified_once():
+    checker = FrontRunChecker(lambda: HOODI_GENESIS_FORK_VERSION)
+    seeds = {PUBKEY: _sign(LIDO_WC, SEED_GWEI)}
+    checker.check_module(16, LIDO_WC, [], seeds)
+    checker._is_valid_signature = Mock()
+
+    checker.check_module(16, LIDO_WC, [], seeds)
+    checker._is_valid_signature.assert_not_called()

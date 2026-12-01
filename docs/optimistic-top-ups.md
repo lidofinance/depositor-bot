@@ -38,7 +38,9 @@ module's own headroom (`2,016 ETH − keyAllocatedBalance`).
 
 Keys are skipped when slashed or exiting, in a pending ConsolidationBus request, or below one step of headroom.
 CSM still sends such keys at the queue head with limit `0` so the module drops them (see the module docstring of
-`optimistic_csm02_strategy.py` for the queue rules).
+`optimistic_csm02_strategy.py` for the queue rules). The same goes for a CSM key whose operator reached its manual
+target limit (`getNodeOperator`): the module allocates it zero, and only a zero limit makes it leave the head. CMv2
+needs no such step, since its operator allocation already leaves such operators out.
 
 ## Front-run check
 
@@ -48,12 +50,17 @@ one data path's bug does not hide a front-run in the other:
 
 - a key with a registry entry: its withdrawal credentials must equal `getStakingModuleWithdrawalCredentials`;
 - a key without one: the first entry in `pending_deposits` with a valid BLS signature decides, as in
-  `apply_pending_deposit`. The domain uses the network's `GENESIS_FORK_VERSION` from the CL.
+  `apply_pending_deposit`. The domain uses the network's `GENESIS_FORK_VERSION` from the CL;
+- a key without a registry entry also needs a valid seed signature: the one the module stores for the key (Keys
+  API `depositSignature`), over the module's credentials and 32 ETH. A top-up carries no valid signature, so with
+  an invalid seed the CL drops the seed and every top-up, and a later valid deposit with foreign credentials
+  would collect them (LIP-44, "A missed invalid signature costs more"). This also covers a key whose invalid seed
+  the CL has already dropped and no longer shows.
 
 The check covers every deposited key of the module (Keys API `used` keys), not only this cycle's candidates,
 so the alarm does not clear while a front-run key sits at an operator or queue position that gets no budget.
-Any front-run key stops top-ups to the whole module and sets `topup_front_run_detected{module_id} = 1` — alert
-on it. A key with no valid deposit on the CL yet is skipped (`front_run_unconfirmed`) and retried next cycle.
+Any front-run key or invalid seed stops top-ups to the whole module and sets
+`topup_front_run_detected{module_id} = 1` — alert on it; the log line names each key and the reason. A key with no valid deposit on the CL yet is skipped (`front_run_unconfirmed`) and retried next cycle.
 Only verdicts from a registry entry are cached in memory; a verdict from `pending_deposits` comes from the head
 state, which can be reorged, so it is re-evaluated every cycle.
 

@@ -3,8 +3,9 @@
 CSM accepts keys only in its top-up queue order, starting at the head. A key leaves the queue when its
 allocation equals its limit, so:
 
-- a slashed or exiting key, or one with less than a step of headroom, goes in with limit 0 — the module
-  drops it and the queue moves on;
+- a slashed or exiting key, a key of an operator at its manual target limit, or one with less than a step
+  of headroom, goes in with limit 0 — the module drops it and the queue moves on (with a positive limit the
+  module would allocate zero and keep the key at the head);
 - a fundable key goes in with its full limit; if the budget covers only part of it, the module keeps it
   at the head, so it must be the last key of the call (anything after it reverts);
 - the walk stops at the first key the bot cannot evaluate, since a later key cannot skip it.
@@ -32,7 +33,7 @@ from blockchain.topup.strategy import OptimisticTopUpStrategy
 from blockchain.topup.types import TopUpKey, TopUpRequest
 from blockchain.typings import Web3
 from metrics.metrics import TOPUP_CANDIDATES_LAST_RUN_TIMESTAMP, TOPUP_CANDIDATES_SELECTED
-from providers.keys_api import KeysAPIClient, LidoKey
+from providers.keys_api import KeysAPIClient, LidoKey, seed_signatures
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +55,9 @@ class CSM02OptimisticTopUpStrategy(OptimisticTopUpStrategy):
     ) -> TopUpRequest | None:
         csm = cast(
             CSM02Contract,
-            self.w3.eth.contract(address=self.w3.to_checksum_address(module_address), ContractFactoryClass=CSM02Contract),
+            self.w3.eth.contract(
+                address=self.w3.to_checksum_address(module_address), ContractFactoryClass=CSM02Contract, decode_tuples=True
+            ),
         )
         TOPUP_CANDIDATES_LAST_RUN_TIMESTAMP.labels(module_id).set(time.time())
         TOPUP_CANDIDATES_SELECTED.labels(module_id).set(0)
@@ -74,11 +77,13 @@ class CSM02OptimisticTopUpStrategy(OptimisticTopUpStrategy):
         pubkeys = {Web3.to_bytes(hexstr=HexStr(k)) for k in lido_keys} | set(queue)
         key_states = extract_key_states(ensure_beacon_state(), pubkeys)
         withdrawal_credentials = self.w3.lido.staking_router.get_staking_module_withdrawal_credentials(module_id)
-        verdicts = self._front_run.check_module(module_id, withdrawal_credentials, key_states.values())
+        verdicts = self._front_run.check_module(module_id, withdrawal_credentials, key_states.values(), seed_signatures(lido_keys.values()))
         if verdicts is None:
             return None
 
-        keys = walk_queue(queue, key_states, verdicts, lido_keys, module_allocation, module_id)
+        queued_operators = {lido_keys[k].operatorIndex for k in ('0x' + p.hex() for p in queue) if k in lido_keys}
+        target_limit_reached = {op for op in queued_operators if csm.is_target_limit_reached(op)}
+        keys = walk_queue(queue, key_states, verdicts, lido_keys, target_limit_reached, module_allocation, module_id)
 
         if not keys or (all(k.limit == 0 for k in keys) and not queue_full):
             logger.info({'msg': 'CSM top-up: nothing to fund, a flush-only call is not worth the deposit slot.', 'module_id': module_id})
@@ -100,6 +105,7 @@ def walk_queue(
     key_states: dict[bytes, KeyState],
     verdicts: dict[bytes, FrontRunVerdict],
     lido_keys: dict[str, LidoKey],
+    target_limit_reached: set[int],
     allocation_wei: int,
     module_id: int,
 ) -> list[TopUpKey]:
@@ -123,7 +129,8 @@ def walk_queue(
             )
             break
 
-        limit = 0 if state.slashed or state.is_exiting else cl_limit_wei(state)
+        flush = state.slashed or state.is_exiting or lido_key.operatorIndex in target_limit_reached
+        limit = 0 if flush else cl_limit_wei(state)
         if limit < TOP_UP_STEP_WEI:
             result.append(TopUpKey(lido_key.index, lido_key.operatorIndex, pubkey, 0))
             continue

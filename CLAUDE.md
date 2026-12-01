@@ -144,7 +144,7 @@ From DSM `version() == 6` top-ups go through `DSM.topUpBufferedEther` with expli
 proofs; TopUpGateway is gone from LidoLocator. Switched by `LidoContracts.optimistic_top_up_active()`, never a
 flag. Top-ups then share the DSM pause and the DSM-wide deposit distance with seed deposits, the permission is
 `DSM.getTopUpDepositor()` instead of `TOP_UP_ROLE`, and the bot runs its own CL-based front-run check over every deposited key of
-the module before every call (`topup_front_run_detected`). Strategies: `optimistic_cmv2_strategy.py`, `optimistic_csm02_strategy.py`.
+the module before every call, including the seed deposit signature (`topup_front_run_detected`). Strategies: `optimistic_cmv2_strategy.py`, `optimistic_csm02_strategy.py`.
 **Full details: `docs/optimistic-top-ups.md`.** Cleanup after the mainnet vote: delete TopUpGateway, the
 proof-based strategies, `topup/proofs.py`, `beacon_state/proofs.py` and their tests.
 

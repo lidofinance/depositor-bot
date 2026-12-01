@@ -40,3 +40,21 @@ class CSM02Contract(ContractInterface):
             }
         )
         return capacity
+
+    def is_target_limit_reached(self, node_operator_id: int, block_identifier: BlockIdentifier = 'latest') -> bool:
+        """The operator has a manual target limit and as many non-withdrawn deposited keys as it allows.
+
+        The module then gives its keys a zero top-up (`NodeOperatorOps.isTargetLimitReached`).
+        """
+        operator = self.functions.getNodeOperator(node_operator_id).call(block_identifier=block_identifier)
+        reached = operator.targetLimitMode != 0 and operator.targetLimit <= operator.totalDepositedKeys - operator.totalWithdrawnKeys
+        logger.info(
+            {
+                'msg': f'Call `getNodeOperator({node_operator_id})`.',
+                'target_limit_mode': operator.targetLimitMode,
+                'target_limit': operator.targetLimit,
+                'target_limit_reached': reached,
+                'block_identifier': repr(block_identifier),
+            }
+        )
+        return reached

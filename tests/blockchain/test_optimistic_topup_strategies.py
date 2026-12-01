@@ -42,7 +42,7 @@ def _state(pubkey: bytes, balance_eth: float | None = None, pending_eth: float =
 
 
 def _lido_key(pubkey: bytes, index: int, operator: int = 0) -> LidoKey:
-    return LidoKey(key=_hex(pubkey), index=index, operatorIndex=operator)
+    return LidoKey(key=_hex(pubkey), index=index, operatorIndex=operator, depositSignature='0x' + 'cd' * 96)
 
 
 def _module_storage(keys: list[LidoKey]):
@@ -54,13 +54,17 @@ def _module_storage(keys: list[LidoKey]):
 # ─── CSM: queue walk ──────────────────────────────────────────────────────────
 
 
-def _walk(states: list[KeyState], allocation_eth: int, verdicts: dict | None = None) -> list[tuple[int, int]]:
+def _walk(
+    states: list[KeyState], allocation_eth: int, verdicts: dict | None = None, operators: list[int] | None = None, target_limited=()
+) -> list[tuple[int, int]]:
     queue = [s.pubkey for s in states]
+    operators = operators or [0] * len(states)
     keys = walk_queue(
         queue,
         {s.pubkey: s for s in states},
         verdicts or {s.pubkey: OK for s in states},
-        {_hex(s.pubkey): _lido_key(s.pubkey, i) for i, s in enumerate(states)},
+        {_hex(s.pubkey): _lido_key(s.pubkey, i, operators[i]) for i, s in enumerate(states)},
+        set(target_limited),
         allocation_eth * ETH,
         module_id=4,
     )
@@ -77,6 +81,13 @@ def test_csm_tops_up_a_key_still_in_the_deposit_queue():
 def test_csm_flush_keys_ride_along_with_funded_ones():
     states = [_state(_pk(1), 100, slashed=True), _state(_pk(2), 100, exiting=True), _state(_pk(3), 2047), _state(_pk(4), 2000)]
     assert _walk(states, allocation_eth=100) == [(0, 0), (1, 0), (2, 0), (3, 48)]
+
+
+@pytest.mark.unit
+def test_csm_key_of_an_operator_at_its_target_limit_is_flushed():
+    """The module allocates it zero; only a zero limit makes it leave the queue head."""
+    states = [_state(_pk(1), 100), _state(_pk(2), 100)]
+    assert _walk(states, allocation_eth=100, operators=[7, 8], target_limited={7}) == [(0, 0), (1, 1948)]
 
 
 @pytest.mark.unit
@@ -105,6 +116,7 @@ def _csm_strategy(queue: list[bytes], states: list[KeyState], capacity: int):
     csm = Mock()
     csm.get_keys_for_top_up.return_value = queue
     csm.get_top_up_queue_capacity.return_value = capacity
+    csm.is_target_limit_reached.return_value = False
     w3.eth.contract.return_value = csm
     front_run = Mock()
     front_run.check_module.return_value = {s.pubkey: OK for s in states}
@@ -235,6 +247,7 @@ def test_cmv2_front_run_check_covers_operators_without_allocation():
 
     assert extract.call_args.args[1] == {_pk(1), _pk(2)}
     assert {k.pubkey for k in front_run.check_module.call_args.args[2]} == {_pk(1), _pk(2)}
+    assert front_run.check_module.call_args.args[3] == {_pk(1): b'\xcd' * 96, _pk(2): b'\xcd' * 96}
 
 
 @pytest.mark.unit
@@ -273,3 +286,4 @@ def test_csm_front_run_check_covers_all_module_keys():
         strategy.get_topup_request(keys_api, Mock(), 4, '0xcsm', 100 * ETH, 10, Mock())
 
     assert extract.call_args.args[1] == {_pk(1), _pk(2)}
+    assert strategy._front_run.check_module.call_args.args[3] == {_pk(1): b'\xcd' * 96, _pk(2): b'\xcd' * 96}
