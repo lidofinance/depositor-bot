@@ -12,6 +12,7 @@ from web3_multi_provider import ChainIdMismatchError, NoActiveProviderError
 
 from blockchain.constants import SLOT_TIME
 from blockchain.typings import Web3
+from blockchain.web3_extentions.lido_contracts import ContractAddressChangedError
 from metrics import healthcheck_pulse
 from metrics.metrics import EL_HEAD_BLOCK_AGE_SECONDS, EL_HEAD_BLOCK_NUMBER, UNEXPECTED_EXCEPTIONS
 from utils.timeout import TimeoutManager, TimeoutManagerError
@@ -51,12 +52,9 @@ class Executor:
     def _wait_for_new_block_and_execute(self) -> Any:
         healthcheck_pulse.pulse()
 
-        # To avoid re-fetching contract addresses every cycle and decrease consumtion
-        # Requires restart each protocol upgrade including DSM contract or Staking Modules.
-        # if self.w3.lido.has_contract_address_changed():
-        #     logger.info({'msg': 'Contract addresses have been updated.'})
-
         latest_block = self._exception_handler(self._wait_until_next_block)
+        # Other contract changes (staking modules, implementations behind proxies) still need a manual restart.
+        self._exception_handler(self.w3.lido.ensure_dsm_unchanged)
         result = self._exception_handler(self._execute_function, latest_block)
         # An RPC failover keeps caught exceptions in a list; the traceback cycle pins the caller frames
         # and their locals (the decoded beacon state, ~3.5 GiB). Once in the oldest generation it is
@@ -115,6 +113,10 @@ class Executor:
             logger.error({'msg': 'No active node available. Shut down.', 'error': str(exception)})
             # NoActiveProviderError is a BaseExceptionGroup subclass and needs (msg, exceptions) to
             # construct — re-raising the caught instance is simpler and preserves its sub-exceptions.
+            raise
+        except ContractAddressChangedError as exception:
+            UNEXPECTED_EXCEPTIONS.labels('contract_address_changed').inc()
+            logger.critical({'msg': 'Contract address changed. Shut down to restart with the new contracts.', 'error': str(exception)})
             raise
         except ChainIdMismatchError:
             UNEXPECTED_EXCEPTIONS.labels('chain_id_mismatch').inc()

@@ -10,6 +10,7 @@ from blockchain.web3_extentions.lido_contracts import (
     DSM_CONTRACT_BY_VERSION,
     GUARDIAN_DELEGATION_DSM_VERSION,
     ZERO_ADDRESS,
+    ContractAddressChangedError,
     LidoContracts,
 )
 
@@ -172,3 +173,22 @@ def test_staking_module_returns_cached_contract():
     lido._staking_module_cache = {1: contract}
 
     assert lido.staking_module(1) is contract
+
+
+def _lido_with_dsm(bound: str, listed: str) -> LidoContracts:
+    obj = LidoContracts.__new__(LidoContracts)
+    obj.deposit_security_module = Mock(address=bound)
+    obj.lido_locator = Mock()
+    obj.lido_locator.deposit_security_module = Mock(return_value=listed)
+    return obj
+
+
+@pytest.mark.unit
+def test_ensure_dsm_unchanged_passes_while_locator_lists_the_bound_dsm():
+    _lido_with_dsm(_GUARDIAN_1, _GUARDIAN_1).ensure_dsm_unchanged()
+
+
+@pytest.mark.unit
+def test_ensure_dsm_unchanged_raises_when_locator_moved_to_a_new_dsm():
+    with pytest.raises(ContractAddressChangedError, match=f'{_GUARDIAN_1} -> {_GUARDIAN_2}'):
+        _lido_with_dsm(_GUARDIAN_1, _GUARDIAN_2).ensure_dsm_unchanged()
