@@ -87,7 +87,7 @@ def test_dsm_pause_gates_top_ups(monkeypatch, paused):
     """LIP-44: one pause for seed deposits and top-ups; there is no gateway to read."""
     monkeypatch.setattr(variables, 'ENABLE_TOP_UP', True)
     bot = _make_bot()
-    bot._refresh_modules_state = Mock()
+    bot._refresh_state = Mock()
     bot._common_preconditions = Mock(return_value=True)
     bot.w3.lido.deposit_security_module.is_deposits_paused.return_value = paused
     bot.w3.lido.lido.get_depositable_ether.return_value = 100 * ETH
@@ -96,7 +96,7 @@ def test_dsm_pause_gates_top_ups(monkeypatch, paused):
     bot._phase_seed = Mock(return_value=PhaseOutcome.SKIPPED)
     bot._phase_full_and_topup = Mock(return_value=PhaseOutcome.SKIPPED)
 
-    bot._execute_actual()
+    bot._execute_actual(1)
 
     assert bot._phase_full_and_topup.call_args.args[5] is (not paused)  # top_up_enabled
     bot.w3.lido.topup_gateway.is_paused.assert_not_called()
