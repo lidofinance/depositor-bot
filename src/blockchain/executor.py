@@ -1,17 +1,21 @@
 # pyright: reportTypedDictNotRequiredAccess=false
 
+import gc
 import logging
 import traceback
+from collections.abc import Callable
 from time import sleep, time
-from typing import Any, Callable, Optional
+from typing import Any
+
+from web3.types import BlockData
+from web3_multi_provider import ChainIdMismatchError, NoActiveProviderError
 
 from blockchain.constants import SLOT_TIME
 from blockchain.typings import Web3
+from blockchain.web3_extentions.lido_contracts import ContractAddressChangedError
 from metrics import healthcheck_pulse
 from metrics.metrics import EL_HEAD_BLOCK_AGE_SECONDS, EL_HEAD_BLOCK_NUMBER, UNEXPECTED_EXCEPTIONS
 from utils.timeout import TimeoutManager, TimeoutManagerError
-from web3.types import BlockData
-from web3_multi_provider import NoActiveProviderError
 
 logger = logging.getLogger(__name__)
 
@@ -48,13 +52,14 @@ class Executor:
     def _wait_for_new_block_and_execute(self) -> Any:
         healthcheck_pulse.pulse()
 
-        # To avoid re-fetching contract addresses every cycle and decrease consumtion
-        # Requires restart each protocol upgrade including DSM contract or Staking Modules.
-        # if self.w3.lido.has_contract_address_changed():
-        #     logger.info({'msg': 'Contract addresses have been updated.'})
-
         latest_block = self._exception_handler(self._wait_until_next_block)
+        # Other contract changes (staking modules, implementations behind proxies) still need a manual restart.
+        self._exception_handler(self.w3.lido.ensure_dsm_unchanged)
         result = self._exception_handler(self._execute_function, latest_block)
+        # An RPC failover keeps caught exceptions in a list; the traceback cycle pins the caller frames
+        # and their locals (the decoded beacon state, ~3.5 GiB). Once in the oldest generation it is
+        # never auto-collected, since the state itself inflates the full-collection threshold.
+        gc.collect()
 
         if result:
             self._next_expected_block += self.blocks_between_execution
@@ -96,7 +101,7 @@ class Executor:
             return self.function_to_execute(block)
 
     @staticmethod
-    def _exception_handler(function: Callable, *args, **kwargs) -> Optional[Any]:
+    def _exception_handler(function: Callable, *args, **kwargs) -> Any | None:
         try:
             return function(*args, **kwargs)
         except TimeoutManagerError as exception:
@@ -109,6 +114,15 @@ class Executor:
             # NoActiveProviderError is a BaseExceptionGroup subclass and needs (msg, exceptions) to
             # construct — re-raising the caught instance is simpler and preserves its sub-exceptions.
             raise
+        except ContractAddressChangedError as exception:
+            UNEXPECTED_EXCEPTIONS.labels('contract_address_changed').inc()
+            logger.critical({'msg': 'Contract address changed. Shut down to restart with the new contracts.', 'error': str(exception)})
+            raise
+        except ChainIdMismatchError:
+            UNEXPECTED_EXCEPTIONS.labels('chain_id_mismatch').inc()
+            logger.error({'msg': 'RPC endpoints are on different chains. Fix WEB3_RPC_ENDPOINTS. Shut down.'})
+            # The original message lists every endpoint URL, API keys included.
+            raise ChainIdMismatchError('RPC endpoints are on different chains.') from None
         except Exception as error:
             # Swallowed on purpose (no re-raise) so a single bad cycle doesn't kill the daemon —
             # which is exactly why this needs a counter: nothing else surfaces it happening.

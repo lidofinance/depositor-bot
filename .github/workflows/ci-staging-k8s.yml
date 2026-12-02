@@ -1,0 +1,25 @@
+name: "[K8S] Build and push depositor-bot to staging"
+
+run-name: "[K8S] Build and push depositor-bot:staging to staging"
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - '.github/**'
+      - 'tests/**'
+      - '**.md'
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-push:
+    uses: lidofinance/actions/.github/workflows/k8s-build-push-harbor.yml@main
+    with:
+      target: staging
+      harbor_project: team-staking-core
+      image: depositor-bot
+    secrets: inherit
