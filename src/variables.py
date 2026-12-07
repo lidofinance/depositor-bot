@@ -130,6 +130,10 @@ GAS_ADDENDUM = Web3.to_wei(*os.getenv('GAS_ADDENDUM', '6 gwei').split(' '))
 ENABLE_TOP_UP = os.getenv('ENABLE_TOP_UP', 'false').lower() == 'true'
 MAX_VALIDATORS_PER_TOP_UP = int(os.getenv('MAX_VALIDATORS_PER_TOP_UP', 32))
 
+# Phase A also deposits to 0x01 modules, after every 0x02 module (0x02 keep priority). Phase B then
+# carries only top-ups, so 0x01 deposits are no longer interleaved with them by stake.
+PHASE_A_INCLUDE_0X01 = os.getenv('PHASE_A_INCLUDE_0X01', 'true').lower() == 'true'
+
 # EDF delegation contract (LIP-37) that can hold TOP_UP_ROLE on TopUpGateway, with this bot's account
 # as its delegate. Keeping the role on a stable address is what lets the hot key be rotated without an
 # ACL change on TopUpGateway.
@@ -232,6 +236,7 @@ PUBLIC_ENV_VARS = {
     'DEPOSIT_TO_FIRST_HEALTHY_MODULE_ONLY': DEPOSIT_TO_FIRST_HEALTHY_MODULE_ONLY,
     'ENABLE_TOP_UP': ENABLE_TOP_UP,
     'MAX_VALIDATORS_PER_TOP_UP': MAX_VALIDATORS_PER_TOP_UP,
+    'PHASE_A_INCLUDE_0X01': PHASE_A_INCLUDE_0X01,
     'DELEGATION_CONTRACT_ADDRESS': DELEGATION_CONTRACT_ADDRESS,
     'CONSOLIDATION_BUS_ADDRESS': CONSOLIDATION_BUS_ADDRESS,
     'CONSOLIDATION_BUS_DEPLOY_BLOCK': CONSOLIDATION_BUS_DEPLOY_BLOCK,
