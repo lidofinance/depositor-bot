@@ -74,6 +74,7 @@ and the container restart policy starts it again with the new contract.
 | KEYS_API_URL              | -                                          | URL of the Keys API. Treated as a secret (may carry credentials), can be read from a file                                |
 | CL_API_URLS               | -                                          | Comma-separated list of Consensus Layer client URIs. Can be read from a file                                             |
 | ENABLE_TOP_UP             | false                                      | Enable top-up functionality. Must be disabled until Node Operators submit consolidation requests                         |
+| PHASE_A_INCLUDE_0X01      | true                                       | Phase A also deposits to 0x01 modules, after all 0x02 modules. Phase B then only tops up                                 |
 | ONCHAIN_TRANSPORT_ADDRESS | -                                          | Data Bus contract address (Gnosis). The only message transport; startup fails if unset                                   |
 | ONCHAIN_TRANSPORT_RPC_ENDPOINTS | -                                    | Comma-separated RPC endpoints of the Data Bus chain (Gnosis). Startup fails if unset. Can be read from a file            |
 | ---                       | ---	                                       | ---                                                                                                                      |
