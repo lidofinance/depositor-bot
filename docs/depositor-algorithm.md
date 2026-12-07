@@ -66,41 +66,42 @@ reuse later, and finally hands off to the two phases.
 4. **Read the allocation once.** We ask the StakingRouter how the buffered ETH
    would spread across modules — the seed allocation, via
    `getDepositAllocations(eth, is_top_up=False)`. We compute it a single time
-   here and reuse it in both phases to pick and order candidates: phase A for
-   seed deposits to `0x02` modules, phase B for full deposits to `0x01` modules.
-   (Phase B additionally computes a top-up variant when top-up is enabled.)
+   here and reuse it to pick and order every deposit candidate: seed deposits to
+   `0x02` modules and full deposits to `0x01` modules, both in phase A.
+   (Phase B computes a separate top-up allocation when top-up is enabled.)
 
-5. **Phase A — seed deposits to `0x02` modules** (`_phase_seed`)
-     Only `0x02` candidates, only while the DSM is not paused.
-     - collect candidates: whitelisted, active, non-zero seed allocation;
-     - sort ascending by stake;
+5. **Phase A — all deposits: seed to `0x02`, then full to `0x01`** (`_phase_seed`)
+     Runs only while the DSM is not paused.
+     - collect candidates of both types: whitelisted, active, non-zero seed allocation;
+     - order: every `0x02` candidate first (ascending by stake), then every `0x01`
+       candidate (ascending by stake) — a `0x01` module never goes ahead of a `0x02`
+       one, whatever their stakes;
      - go through candidates; the first one that isn't "stale" decides the outcome
-       and stops the phase:
+       and stops the phase (and the iteration — phase B is not reached):
        - distance not passed → wait, stop;
        - quorum ready → deposit (gas + quorum re-checked before send), stop;
        - quorum on cooldown → wait next block, stop;
        - no quorum for a while (stale) → try the next candidate;
-     - no candidate acted → fall through to phase B.
-     With `PHASE_A_INCLUDE_0X01=true` the phase also takes `0x01` candidates (same
-     seed allocation, same filters), sorted by stake among themselves and placed
-     after every `0x02` one — `0x02` keeps priority, `0x01` is reached only when
-     all `0x02` candidates are stale. Phase B then drops its `0x01` candidates and
-     carries top-ups only.
+     - no candidate acted (all stale, or none) → fall through to phase B.
+     So deposits always come before top-ups: a top-up happens only when every
+     deposit candidate is stale or there is none.
 
-6. **Phase B — full `0x01` deposits, plus top-ups to `0x02`** (`_phase_full` / `_phase_full_and_topup`)
-     Full `0x01` deposits, plus `0x02` top-ups when top-ups are on
-     (`ENABLE_TOP_UP` and the TopUpGateway not paused). Top-ups off → `0x01` only;
-     top-ups off and deposits paused → nothing to do.
-     - collect candidates: `0x01` from seed allocation (skipped while deposits
-       paused), `0x02` from top-up allocation; each whitelisted, active, non-zero
-       allocation;
-     - merge both types, sort ascending by stake;
-     - go through candidates; the first one that isn't "stale" decides the outcome
-       and stops the phase:
-       - `0x01` → same as phase A (distance → quorum: deposit / cooldown wait / stale → next);
-       - `0x02` top-up → no quorum needed; top-up distance not passed → wait, stop;
-         else top-up, stop (a top-up never goes "stale", so it never tries the next candidate);
-     - no candidate acted → iteration ends, retry on the next block.
+6. **Phase B — top-ups to `0x02`** (`_phase_full_and_topup`)
+     Runs when top-ups are on (`ENABLE_TOP_UP` and the TopUpGateway not paused);
+     with top-ups off it has no candidates and the iteration ends.
+     - collect candidates: `0x02` from the top-up allocation
+       (`getDepositAllocations(eth, is_top_up=True)`), whitelisted, active,
+       non-zero allocation (a CSM `0x02` module also at zero, to flush its queue);
+     - sort ascending by stake;
+     - the first candidate decides: top-up distance not passed → wait, stop; else
+       top-up, stop (a top-up never goes "stale", so it never tries the next candidate);
+     - no candidate → iteration ends, retry on the next block.
+
+   **Legacy split (`PHASE_A_INCLUDE_0X01=false`).** Phase A takes only `0x02`
+   seed candidates. Full `0x01` deposits move to phase B, are skipped while
+   deposits are paused, and are merged with the top-ups by stake (ascending);
+   a `0x01` candidate there behaves as in phase A (distance → quorum: deposit /
+   cooldown wait / stale → next). With top-ups off, phase B then holds `0x01` only.
 
 
 ## Deposit into a module (`_deposit_to_module`)

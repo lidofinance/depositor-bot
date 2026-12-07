@@ -146,8 +146,8 @@ class PhaseOutcome(StrEnum):
 
 
 class Phase(StrEnum):
-    A = 'A'  # seed deposits to 0x02 modules (+ full deposits to 0x01 after them, with PHASE_A_INCLUDE_0X01)
-    B = 'B'  # top-ups (0x02) and full deposits (0x01)
+    A = 'A'  # deposits: seed to 0x02, then full to 0x01 (0x01 moves to B with PHASE_A_INCLUDE_0X01=false)
+    B = 'B'  # top-ups to 0x02 (+ full deposits to 0x01 with PHASE_A_INCLUDE_0X01=false)
 
 
 def run_depositor(w3, keys_api: KeysAPIClient, cl: ConsensusClient):
@@ -321,9 +321,12 @@ class DepositorBot:
             if outcome is not PhaseOutcome.SKIPPED:
                 return outcome.is_backoff
 
-        # Phase B: full deposits (0x01) + top-ups (0x02), gated independently inside the phase —
-        # 0x01 while deposits are not paused, 0x02 while `top_up_enabled` (resolved above).
-        logger.info({'msg': 'Phase B start: full deposits to 0x01 + top-up to 0x02.'})
+        # Phase B: top-ups to 0x02 while `top_up_enabled` (resolved above). With PHASE_A_INCLUDE_0X01=false
+        # it also takes full deposits to 0x01 (while deposits are not paused), merged with top-ups by stake.
+        if variables.PHASE_A_INCLUDE_0X01:
+            logger.info({'msg': 'Phase B start: top-up to 0x02.'})
+        else:
+            logger.info({'msg': 'Phase B start: full deposits to 0x01 + top-up to 0x02.'})
         outcome = self._phase_full_and_topup(depositable_ether, seed_allocated, seed_new, digests, deposits_paused, top_up_enabled)
 
         logger.info({'msg': 'Phase B finished.', 'outcome': outcome.value})
@@ -527,7 +530,7 @@ class DepositorBot:
         candidates.sort(key=lambda c: (c.stake, c.digest_index))
         logger.info(
             {
-                'msg': 'Phase B (full 0x01 + top-up 0x02) candidates sorted by stake asc.',
+                'msg': 'Phase B candidates sorted by stake asc.',
                 'candidates': [{'module_id': c.module_id, 'wc_type': c.wc_type, 'stake': int(c.stake)} for c in candidates],
             }
         )
