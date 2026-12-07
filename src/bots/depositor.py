@@ -146,7 +146,7 @@ class PhaseOutcome(StrEnum):
 
 
 class Phase(StrEnum):
-    A = 'A'  # seed deposits to 0x02 modules
+    A = 'A'  # seed deposits to 0x02 modules (+ full deposits to 0x01 after them, with PHASE_A_INCLUDE_0X01)
     B = 'B'  # top-ups (0x02) and full deposits (0x01)
 
 
@@ -312,9 +312,10 @@ class DepositorBot:
                 POSSIBLE_DEPOSITS_AMOUNT.labels(digest['module_id']).set(possible_deposits)
                 DEPOSIT_AMOUNT_OK.labels(digest['module_id']).set(int(possible_deposits >= 1))
 
-        # Phase A: seed deposits into 0x02 modules (deposits only — skipped while deposits are paused).
+        # Phase A: seed deposits into 0x02 modules, then (PHASE_A_INCLUDE_0X01) full deposits into 0x01
+        # modules — deposits only, skipped while deposits are paused.
         if not deposits_paused:
-            logger.info({'msg': 'Phase A start: seed deposits to 0x02 modules.'})
+            logger.info({'msg': 'Phase A start: seed deposits to 0x02 modules.', 'include_0x01': variables.PHASE_A_INCLUDE_0X01})
             outcome = self._phase_seed(seed_allocated, seed_new, digests)
             logger.info({'msg': 'Phase A finished.', 'outcome': outcome.value})
             if outcome is not PhaseOutcome.SKIPPED:
@@ -471,14 +472,21 @@ class DepositorBot:
     def _phase_seed(self, seed_allocated: list[int], seed_new: list[int], digests: list[StakingModuleInfo]) -> PhaseOutcome:
         """Seed deposits into 0x02 modules using is_top_up=False allocations.
 
+        With PHASE_A_INCLUDE_0X01, full deposits into 0x01 modules (same allocation) join the phase,
+        ordered after every 0x02 module: a 0x01 module is reached only when all 0x02 ones are stale.
+
         SKIPPED -> nothing actionable here, caller continues to the next phase.
         """
         candidates = self._collect_candidates(digests, wc_type=WC_TYPE_0X02, allocated=seed_allocated, new=seed_new)
         candidates.sort(key=lambda c: (c.stake, c.digest_index))
+        if variables.PHASE_A_INCLUDE_0X01:
+            full = self._collect_candidates(digests, wc_type=WC_TYPE_0X01, allocated=seed_allocated, new=seed_new)
+            full.sort(key=lambda c: (c.stake, c.digest_index))
+            candidates += full
         logger.info(
             {
-                'msg': 'Phase A (seed 0x02) candidates sorted by stake asc.',
-                'candidates': [{'module_id': c.module_id, 'stake': int(c.stake)} for c in candidates],
+                'msg': 'Phase A candidates: 0x02 by stake asc, then 0x01 by stake asc (if enabled).',
+                'candidates': [{'module_id': c.module_id, 'wc_type': c.wc_type, 'stake': int(c.stake)} for c in candidates],
             }
         )
 
@@ -499,12 +507,13 @@ class DepositorBot:
     ) -> PhaseOutcome:
         """
         Full deposits to 0x01 + top-ups to 0x02, each gated independently:
-        - 0x01 (full)   candidates: from is_top_up=False (seed) allocations, only while deposits are not paused.
+        - 0x01 (full)   candidates: from is_top_up=False (seed) allocations, only while deposits are not paused
+                          and PHASE_A_INCLUDE_0X01 is off (otherwise Phase A already tried them).
         - 0x02 (top-up) candidates: from is_top_up=True allocations, only while top-up is enabled/unpaused.
         """
         candidates: list[ModuleCandidate] = []
 
-        if not deposits_paused:
+        if not deposits_paused and not variables.PHASE_A_INCLUDE_0X01:
             candidates += self._collect_candidates(digests, wc_type=WC_TYPE_0X01, allocated=seed_allocated, new=seed_new)
 
         if top_up_enabled:

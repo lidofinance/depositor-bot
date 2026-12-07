@@ -81,6 +81,11 @@ reuse later, and finally hands off to the two phases.
        - quorum on cooldown → wait next block, stop;
        - no quorum for a while (stale) → try the next candidate;
      - no candidate acted → fall through to phase B.
+     With `PHASE_A_INCLUDE_0X01=true` the phase also takes `0x01` candidates (same
+     seed allocation, same filters), sorted by stake among themselves and placed
+     after every `0x02` one — `0x02` keeps priority, `0x01` is reached only when
+     all `0x02` candidates are stale. Phase B then drops its `0x01` candidates and
+     carries top-ups only.
 
 6. **Phase B — full `0x01` deposits, plus top-ups to `0x02`** (`_phase_full` / `_phase_full_and_topup`)
      Full `0x01` deposits, plus `0x02` top-ups when top-ups are on

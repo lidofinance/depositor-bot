@@ -405,6 +405,10 @@ class TestCollectCandidates(unittest.TestCase):
 class TestPhaseSeed(unittest.TestCase):
     def setUp(self):
         self.bot = _make_bot()
+        # Legacy split (0x01 in Phase B); tests of PHASE_A_INCLUDE_0X01=True patch it explicitly.
+        patcher = mock.patch.object(variables, 'PHASE_A_INCLUDE_0X01', False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         variables.DEPOSIT_MODULES_WHITELIST = [1, 2, 3]
         # Fresh heartbeats → all modules are in cooldown by default.
         self.bot._module_last_heart_beat = {m: datetime.now() for m in [1, 2, 3]}
@@ -554,11 +558,66 @@ class TestPhaseSeed(unittest.TestCase):
         self.assertEqual(PhaseOutcome.WAIT_DISTANCE, outcome)
         self.bot._deposit_to_module.assert_not_called()
 
+    # ─── PHASE_A_INCLUDE_0X01 ──────────────────────────────────
+
+    def test_0x01_ignored_when_flag_off(self):
+        digests = [_make_digest(1, '0xA1', 1)]
+        self.bot._deposit_to_module = Mock(return_value=True)
+        self.bot._get_quorum = Mock(return_value=['msg'])
+        with mock.patch.object(variables, 'PHASE_A_INCLUDE_0X01', False):
+            outcome = self.bot._phase_seed([50], [100], digests)
+        self.assertEqual(PhaseOutcome.SKIPPED, outcome)
+        self.bot._deposit_to_module.assert_not_called()
+
+    def test_0x01_deposited_when_flag_on(self):
+        digests = [_make_digest(1, '0xA1', 1)]
+        self.bot._deposit_to_module = Mock(return_value=True)
+        self.bot._get_quorum = Mock(return_value=['msg'])
+        with mock.patch.object(variables, 'PHASE_A_INCLUDE_0X01', True):
+            outcome = self.bot._phase_seed([50], [100], digests)
+        self.assertEqual(PhaseOutcome.SENT, outcome)
+        self.bot._deposit_to_module.assert_called_once_with(1)
+
+    def test_0x02_has_priority_over_lower_stake_0x01(self):
+        # m1 (0x01) stake = 60-50 = 10 (lowest overall); m2 (0x02) stake = 110-10 = 100 → 0x02 still first.
+        digests = [_make_digest(1, '0xA1', 1), _make_digest(2, '0xA2', 2)]
+        self.bot._deposit_to_module = Mock(return_value=True)
+        self.bot._get_quorum = Mock(return_value=['msg'])
+        with mock.patch.object(variables, 'PHASE_A_INCLUDE_0X01', True):
+            outcome = self.bot._phase_seed([50, 10], [60, 110], digests)
+        self.assertEqual(PhaseOutcome.SENT, outcome)
+        self.bot._deposit_to_module.assert_called_once_with(2)
+
+    def test_0x02_waiting_quorum_blocks_0x01(self):
+        # 0x02 in retention (no quorum, fresh heartbeat) → wait; 0x01 with quorum is not reached.
+        digests = [_make_digest(1, '0xA1', 1), _make_digest(2, '0xA2', 2)]
+        self.bot._deposit_to_module = Mock(return_value=True)
+        self.bot._get_quorum = Mock(side_effect=lambda module_id: ['msg'] if module_id == 1 else None)
+        with mock.patch.object(variables, 'PHASE_A_INCLUDE_0X01', True):
+            outcome = self.bot._phase_seed([50, 10], [60, 110], digests)
+        self.assertEqual(PhaseOutcome.WAIT_QUORUM, outcome)
+        self.bot._deposit_to_module.assert_not_called()
+
+    def test_0x01_reached_when_all_0x02_stale(self):
+        digests = [_make_digest(1, '0xA1', 1), _make_digest(2, '0xA2', 2), _make_digest(3, '0xA3', 1)]
+        self._set_cooldown_expired(2)
+        self.bot._deposit_to_module = Mock(return_value=True)
+        self.bot._get_quorum = Mock(side_effect=lambda module_id: None if module_id == 2 else ['msg'])
+        # 0x01: m1 stake = 110-10 = 100, m3 stake = 70-50 = 20 → m3 first among 0x01.
+        with mock.patch.object(variables, 'PHASE_A_INCLUDE_0X01', True):
+            outcome = self.bot._phase_seed([10, 50, 50], [110, 100, 70], digests)
+        self.assertEqual(PhaseOutcome.SENT, outcome)
+        self.bot._deposit_to_module.assert_called_once_with(3)
+
 
 @pytest.mark.unit
 class TestPhaseFull(unittest.TestCase):
     def setUp(self):
         self.bot = _make_bot()
+        # Legacy split (0x01 in Phase B); tests of PHASE_A_INCLUDE_0X01=True patch it explicitly.
+        patcher = mock.patch.object(variables, 'PHASE_A_INCLUDE_0X01', False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         variables.DEPOSIT_MODULES_WHITELIST = [1, 2, 3]
         self.bot._module_last_heart_beat = {m: datetime.now() for m in [1, 2, 3]}
         self.bot._get_quorum = Mock(return_value=None)
@@ -643,6 +702,16 @@ class TestPhaseFull(unittest.TestCase):
         self.bot._deposit_to_module.assert_not_called()
         self.bot._get_quorum.assert_not_called()
 
+    def test_0x01_excluded_when_phase_a_takes_it(self):
+        # PHASE_A_INCLUDE_0X01 → Phase A already tried 0x01; Phase B must not retry them.
+        digests = [_make_digest(1, '0xA1', 1)]
+        self.bot._deposit_to_module = Mock(return_value=True)
+        self.bot._get_quorum = Mock(return_value=['msg'])
+        with mock.patch.object(variables, 'PHASE_A_INCLUDE_0X01', True):
+            outcome = self.bot._phase_full_and_topup(Wei(0), [50], [100], digests)
+        self.assertEqual(PhaseOutcome.SKIPPED, outcome)
+        self.bot._deposit_to_module.assert_not_called()
+
 
 # ─── _phase_full_and_topup ─────────────────────────────────────────
 
@@ -651,6 +720,10 @@ class TestPhaseFull(unittest.TestCase):
 class TestPhaseFullAndTopup(unittest.TestCase):
     def setUp(self):
         self.bot = _make_bot()
+        # Legacy split (0x01 in Phase B); tests of PHASE_A_INCLUDE_0X01=True patch it explicitly.
+        patcher = mock.patch.object(variables, 'PHASE_A_INCLUDE_0X01', False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         variables.DEPOSIT_MODULES_WHITELIST = [1, 2, 3]
         self.bot._module_last_heart_beat = {m: datetime.now() for m in [1, 2, 3]}
         self.bot.w3.lido.topup_gateway.is_block_distance_passed = Mock(return_value=True)
