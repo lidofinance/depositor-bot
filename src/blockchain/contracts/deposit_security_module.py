@@ -220,3 +220,39 @@ class DepositSecurityModuleContractV5(DepositSecurityModuleContract):
     """
 
     abi_path = './interfaces/DepositSecurityModuleV5.json'
+
+
+class DepositSecurityModuleContractV6(DepositSecurityModuleContractV5):
+    """DSM v6 (LIP-44, optimistic top-ups).
+
+    Everything of v5 is unchanged. Adds `topUpBufferedEther`: a top-up to keys that already got a seed
+    deposit through this DSM, with no guardian signatures. Only `getTopUpDepositor()` may call it, and it
+    shares the pause and the DSM-wide min deposit distance with `depositBufferedEther`.
+    """
+
+    abi_path = './interfaces/DepositSecurityModuleV6.json'
+
+    def get_top_up_depositor(self, block_identifier: BlockIdentifier = 'latest') -> ChecksumAddress:
+        """The only address allowed to call `topUpBufferedEther` (zero address blocks top-ups)."""
+        response = self.functions.getTopUpDepositor().call(block_identifier=block_identifier)
+        logger.info({'msg': 'Call `getTopUpDepositor()`.', 'value': response, 'block_identifier': repr(block_identifier)})
+        return response
+
+    def top_up_buffered_ether(
+        self,
+        staking_module_id: int,
+        key_indices: list[int],
+        operator_ids: list[int],
+        top_up_limits: list[int],
+    ) -> ContractFunction:
+        tx = self.functions.topUpBufferedEther(staking_module_id, key_indices, operator_ids, top_up_limits)
+        logger.info(
+            {
+                'msg': 'Build `topUpBufferedEther(...)` tx.',
+                'staking_module_id': staking_module_id,
+                'key_indices': key_indices,
+                'operator_ids': operator_ids,
+                'top_up_limits': top_up_limits,
+            }
+        )
+        return tx

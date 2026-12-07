@@ -138,6 +138,16 @@ The general strategy uses a cubic formula to compute a recommended gas ceiling: 
 
 `TransactionUtils.send()` (`src/blockchain/web3_extentions/transaction.py`) builds an EIP-1559 transaction with dynamic gas estimation. If `RELAY_RPC` and `AUCTION_BUNDLER_PRIVATE_KEY` are configured, it attempts Flashbots relay first, falling back to classic broadcast on `PrivateRelayException`. When `CREATE_TRANSACTIONS=false` (default), the method logs and returns `True` without broadcasting — safe for dry runs.
 
+#### Optimistic top-ups (LIP-44, DSM v6)
+
+From DSM `version() == 6` top-ups go through `DSM.topUpBufferedEther` with explicit per-key limits and no CL
+proofs; TopUpGateway is gone from LidoLocator. Switched by `LidoContracts.optimistic_top_up_active()`, never a
+flag. Top-ups then share the DSM pause and the DSM-wide deposit distance with seed deposits, the permission is
+`DSM.getTopUpDepositor()` instead of `TOP_UP_ROLE`, and the bot runs its own CL-based front-run check over every deposited key of
+the module before every call, including the seed deposit signature (`topup_front_run_detected`). Strategies: `optimistic_cmv2_strategy.py`, `optimistic_csm02_strategy.py`.
+**Full details: `docs/optimistic-top-ups.md`.** Cleanup after the mainnet vote: delete TopUpGateway, the
+proof-based strategies, `topup/proofs.py`, `beacon_state/proofs.py` and their tests.
+
 #### Delegated execution (EDF, LIP-37)
 
 `TopUpGateway.topUp` is the **only** permissioned call the bot makes (`TOP_UP_ROLE`, AccessControl). It can be sent by either identity, and **which one is used is resolved from chain state, not from configuration** — `DepositorBot._resolve_topup_path()`, once per iteration:
@@ -153,6 +163,8 @@ Delegation is preferred and the key is the fallback, so migrating the role in ei
 Startup refuses to boot only when a delegation contract *is* configured and no path can execute. `no_role` with no delegation configured is the pre-existing "role was never granted to the key" mistake — now visible on the metric, but kept a warning so upgrading a running deployment can't turn into a boot failure.
 
 Wrapping happens **before** `transaction.check()`/gas estimation, so the dry-run simulates what actually gets mined; simulating the unwrapped call would revert with `AccessControlUnauthorizedAccount`.
+
+From DSM v6 the permissioned call is `DSM.topUpBufferedEther` and the permission is one address, `DSM.getTopUpDepositor()`, set by the DSM owner (no role, no second depositor). `_resolve_top_up_depositor_path()` maps it to the same states: `delegated` when it is the delegation contract and the bot's key is its delegate, `direct` when it is the bot's key. The wrapper then targets the DSM, and the unwrapped call reverts with `NotTopUpDepositor`.
 
 Deposits, pause and unvet are deliberately **not** wrapped. DSM v5 authorises `depositBufferedEther` purely from the guardian signatures in calldata — it never reads `msg.sender` — so wrapping would only add gas and couple deposits to delegate state. `pauseDeposits`/`unvetSigningKeys` do have a `msg.sender`-is-guardian branch, but the bot always holds a signed council message, so the signature path is always open to it and making its hot key a guardian delegate would let that key pause deposits with no quorum.
 
@@ -197,13 +209,17 @@ Walk the gates in order; the first one that isn't "pass" is almost always the wh
 
 Module-level gates (Prometheus, defined in `src/metrics/metrics.py`, set in `src/bots/depositor.py`):
 
+On DSM v6 (optimistic top-ups) the key does not have to be active, and some gates differ — noted per gate.
+
 1. `topup_gateway_paused == 0` (and `variables.ENABLE_TOP_UP` is true — checked at startup, not a metric).
+   v6: this stays 0; the pause is the DSM's, `deposits_paused`, shared with seed deposits.
 2. `topup_execution_path` is `direct` or `delegated` — both healthy, and which one is live tells you
    where `TOP_UP_ROLE` currently sits. `not_delegate` / `terminated` / `no_role` each make *every*
    top-up revert. Seeing one at runtime means the role assignment changed under a running bot
    (delegate rotated or revoked, contract terminated, role removed from both identities). Resolved
    before every early return in `_execute_actual()` (alongside `topup_gateway_paused`), so it stays
    trustworthy on idle iterations — an empty buffer would otherwise freeze it at its last value.
+   v6: the role is `DSM.getTopUpDepositor()` instead of `TOP_UP_ROLE`.
 3. `module_contract_missing{module_id} == 0`. 1 means the module is whitelisted but the bot holds
    no contract for it — it was not in the StakingRouter digests when the contract cache was built at
    startup (not deployed yet, or deployed after the bot started). The module is skipped every cycle
@@ -219,7 +235,11 @@ Module-level gates (Prometheus, defined in `src/metrics/metrics.py`, set in `src
    `phase_last_run_timestamp_seconds{phase="B", module_id}` against `module_allocation_wei`'s own
    freshness (both are set every cycle regardless of whether the module becomes a candidate).
 6. `topup_gas_ok{module_id}` / `topup_gas_fee_wei{type}`.
-7. `phase_outcome{phase="B", module_id} != wait_distance` (TopUpGateway block distance).
+7. `phase_outcome{phase="B", module_id} != wait_distance` (TopUpGateway block distance; v6: the DSM-wide
+   distance, reset by every seed deposit and top-up).
+8. v6: `topup_front_run_detected{module_id} == 0`. 1 stops every top-up of the module; the error log line
+   names the key and the reason (front-run or invalid seed signature). It is evaluated only when the module
+   gets this far, so 0 is the last evaluated value.
 
 Key-level gates — module_id is now known, question narrows to pubkey X. Instrumented in
 `CMv2TopUpStrategy` (`src/blockchain/topup/cmv2_strategy.py`), evaluated in this order:
@@ -232,6 +252,9 @@ Key-level gates — module_id is now known, question narrows to pubkey X. Instru
   problem, not an eligibility problem — X is a strong candidate for the next cycle.
 - `truncated_by_max_validators` — eligible, funded, and within its operator's budget, but cut by the
   cross-operator `max_validators` cap on the final sorted list.
+- v6: `front_run_unconfirmed` — the CL has no valid deposit for the key yet; `module_key_full` — the module's
+  own per-key cap is reached. CSM has no per-key reasons: it walks its top-up queue from the head and logs
+  the key it stops at.
 
 **`topup_key_excluded_total{module_id, reason}` (Counter) only tells you a reason is trending up —
 it is deliberately not labeled by pubkey** (would explode cardinality across thousands of keys).

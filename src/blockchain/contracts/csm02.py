@@ -2,12 +2,12 @@ import logging
 
 from web3.types import BlockIdentifier
 
-from blockchain.contracts.base_interface import ContractInterface
+from blockchain.contracts.base_module import BaseModuleContract
 
 logger = logging.getLogger(__name__)
 
 
-class CSM02Contract(ContractInterface):
+class CSM02Contract(BaseModuleContract):
     abi_path = './interfaces/ICSM02.json'
 
     def get_keys_for_top_up(self, max_key_count: int, block_identifier: BlockIdentifier = 'latest') -> list[bytes]:
@@ -26,10 +26,11 @@ class CSM02Contract(ContractInterface):
         return response
 
     def get_top_up_queue_capacity(self, block_identifier: BlockIdentifier = 'latest') -> int:
-        """Free seats left in the top-up queue (limit - length). 0 means the queue is full, which
-        caps the module's seed capacity to zero (getStakingModuleSummary)."""
+        """Free seats left in the top-up queue. 0 means the queue is full, which caps the module's seed
+        capacity to zero (getStakingModuleSummary). Clamped like `TopUpQueueLib.capacity`: the limit can be
+        set below the current length."""
         _enabled, limit, length, _head = self.functions.getTopUpQueue().call(block_identifier=block_identifier)
-        capacity = limit - length
+        capacity = max(limit - length, 0)
         logger.info(
             {
                 'msg': 'Call `getTopUpQueue()`.',
@@ -40,3 +41,21 @@ class CSM02Contract(ContractInterface):
             }
         )
         return capacity
+
+    def is_target_limit_reached(self, node_operator_id: int, block_identifier: BlockIdentifier = 'latest') -> bool:
+        """The operator has a manual target limit and as many non-withdrawn deposited keys as it allows.
+
+        The module then gives its keys a zero top-up (`NodeOperatorOps.isTargetLimitReached`).
+        """
+        operator = self.functions.getNodeOperator(node_operator_id).call(block_identifier=block_identifier)
+        reached = operator.targetLimitMode != 0 and operator.targetLimit <= operator.totalDepositedKeys - operator.totalWithdrawnKeys
+        logger.info(
+            {
+                'msg': f'Call `getNodeOperator({node_operator_id})`.',
+                'target_limit_mode': operator.targetLimitMode,
+                'target_limit': operator.targetLimit,
+                'target_limit_reached': reached,
+                'block_identifier': repr(block_identifier),
+            }
+        )
+        return reached

@@ -2,7 +2,7 @@ import logging
 import time
 from collections.abc import Callable
 from enum import StrEnum
-from typing import cast
+from typing import TypeVar, cast
 
 from eth_typing import HexStr
 from web3.types import Wei
@@ -56,6 +56,9 @@ class TopUpExclusionReason(StrEnum):
     PENDING_CONSOLIDATION_BUS = 'pending_consolidation_bus'
     OPERATOR_BUDGET_EXHAUSTED = 'operator_budget_exhausted'
     TRUNCATED_BY_MAX_VALIDATORS = 'truncated_by_max_validators'
+    # Optimistic top-ups only: the CL has no valid deposit for the key yet, so the front-run check
+    # cannot confirm it. Clears once the seed deposit shows up in pending_deposits.
+    FRONT_RUN_UNCONFIRMED = 'front_run_unconfirmed'
 
 
 def _pubkey_hex(pubkey: bytes) -> str:
@@ -218,8 +221,11 @@ class CMv2TopUpStrategy(TopUpStrategy):
         return build_topup_proofs(beacon_data, candidates)
 
 
-def _distribute(candidates_by_operator: dict[int, list[TopUpCandidate]], limit: int) -> list[TopUpCandidate]:
-    selected: list[TopUpCandidate] = []
+_Candidate = TypeVar('_Candidate')
+
+
+def _distribute(candidates_by_operator: dict[int, list[_Candidate]], limit: int) -> list[_Candidate]:
+    selected: list[_Candidate] = []
 
     i = 0
     circle = 0

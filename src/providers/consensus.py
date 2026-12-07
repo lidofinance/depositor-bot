@@ -64,6 +64,17 @@ class ConsensusClient(HTTPProvider):
         )
         return int(data.get('GLOAS_FORK_EPOCH', FAR_FUTURE_EPOCH))
 
+    def get_genesis_fork_version(self) -> bytes:
+        """
+        GET /eth/v1/config/spec
+        Returns GENESIS_FORK_VERSION: deposit signatures are verified in a domain built from it.
+        """
+        data, _ = self._get(
+            self.API_GET_SPEC,
+            retval_validator=data_is_dict,
+        )
+        return bytes.fromhex(data['GENESIS_FORK_VERSION'].removeprefix('0x'))
+
     def get_beacon_state_ssz(self, state_id: str | int) -> bytes:
         """
         GET /eth/v2/debug/beacon/states/{slot} with Accept: application/octet-stream

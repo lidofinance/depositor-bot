@@ -16,6 +16,7 @@ from typing import Any, NamedTuple
 from web3.types import BlockData
 
 from blockchain.beacon_state.constants import FAR_FUTURE_EPOCH
+from blockchain.beacon_state.proofs import build_beacon_block_header
 from blockchain.beacon_state.specs import get_spec
 from blockchain.typings import Web3
 from providers.consensus import ConsensusClient
@@ -53,6 +54,9 @@ class BeaconStateData:
     raw_state: Any = field(default=None, repr=False)  # decoded BeaconState, retained for proofs/extract
     # GLOAS_FORK_EPOCH the state was decoded with; proofs must pick the same fork spec.
     gloas_fork_epoch: int = FAR_FUTURE_EPOCH
+    # The execution block whose parentBeaconBlockRoot anchors this state.
+    execution_block_number: int = 0
+    execution_block_hash: bytes = b''
 
 
 def _validator_fields(pubkey: bytes, v) -> ValidatorFields:
@@ -99,6 +103,11 @@ def load_raw_beacon_state(w3: Web3, cl: ConsensusClient) -> BeaconStateData:
     gloas_fork_epoch = cl.get_gloas_fork_epoch()
     spec = get_spec(slot, gloas_fork_epoch)
 
+    # The CL must answer for the block the execution chain commits to (EIP-4788), not any other block.
+    beacon_block_root = bytes(build_beacon_block_header(spec, header).hash_tree_root())
+    if beacon_block_root != parent_beacon_block_root:
+        raise ValueError(f'beacon_block_root mismatch: computed=0x{beacon_block_root.hex()}, expected=0x{parent_beacon_block_root.hex()}')
+
     # State SSZ
     ssz_bytes = cl.get_beacon_state_ssz(slot)
     state = spec.BeaconState.decode_bytes(ssz_bytes)
@@ -129,6 +138,8 @@ def load_raw_beacon_state(w3: Web3, cl: ConsensusClient) -> BeaconStateData:
         all_pubkey_to_index=all_pubkey_to_index,
         raw_state=state,
         gloas_fork_epoch=gloas_fork_epoch,
+        execution_block_number=block['number'],
+        execution_block_hash=bytes(block['hash']),
     )
 
 

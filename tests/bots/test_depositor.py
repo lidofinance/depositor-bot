@@ -30,6 +30,9 @@ def _make_bot():
     # delegated top-up execution. Default to the direct-call configuration; tests that exercise
     # delegation set it explicitly.
     w3.lido.delegation = None
+    # A MagicMock answer would be truthy and switch on the DSM v6 (LIP-44) top-up path; default to
+    # TopUpGateway. Optimistic top-ups are covered in test_depositor_optimistic_topup.py.
+    w3.lido.optimistic_top_up_active.return_value = False
     # Skip the real ConsolidationBus backfill (needs RPC) — inject a mock indexer so top-up paths
     # are still exercised. ENABLE_TOP_UP is left untouched; tests set it as needed.
     with mock.patch.object(DepositorBot, '_build_consolidation_indexer', return_value=MagicMock()):
@@ -973,6 +976,7 @@ def depositor_bot(
         # delegated execution. Default to the direct-call configuration; tests that need delegation
         # set it explicitly. Must be set before construction — startup validation reads it.
         web3_lido_unit.lido.delegation = None
+        web3_lido_unit.lido.optimistic_top_up_active = Mock(return_value=False)
         # Skip the real ConsolidationBus backfill (needs RPC) — inject a mock indexer.
         with mock.patch.object(DepositorBot, '_build_consolidation_indexer', return_value=MagicMock()):
             bot = DepositorBot(
@@ -1772,7 +1776,7 @@ def test_validate_refuses_to_start_when_delegation_configured_but_no_path_works(
     with (
         mock.patch.object(variables, 'ENABLE_TOP_UP', True),
         mock.patch.object(variables, 'DELEGATION_CONTRACT_ADDRESS', '0xDe1e9a710000000000000000000000000000BEEF'),
-        pytest.raises(ValueError, match='No usable path'),
+        pytest.raises(ValueError, match='No usable top-up path'),
     ):
         depositor_bot._validate_topup_delegation()
 
